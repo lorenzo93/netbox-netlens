@@ -1,0 +1,28 @@
+# Project document and secrets: never in git
+PROJECT.md
+IMPLEMENTATION.md
+.env
+.env.*
+*.env
+
+# Real data downloaded from the live NetBox instance
+data/
+fixtures/real/
+exports/
+screenshots/
+*.real.json
+
+# Local dev
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+node_modules/
+.pytest_cache/
+.coverage
+htmlcov/
+dev/netbox/
+dev/local/

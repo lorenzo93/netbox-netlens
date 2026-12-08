@@ -1,0 +1,2 @@
+recursive-include netbox_netlens/templates *
+recursive-include netbox_netlens/static *

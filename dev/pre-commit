@@ -1,0 +1,15 @@
+#!/bin/bash
+set -e
+ROOT=$(git rev-parse --show-toplevel)
+[ -f "$ROOT/.env" ] || exit 0
+URL=$(grep '^NETBOX_URL=' "$ROOT/.env" | cut -d= -f2- | tr -d '\r"'"'"' ')
+TOK=$(grep '^NETBOX_TOKEN=' "$ROOT/.env" | cut -d= -f2- | tr -d '\r"'"'"' ')
+HOST=$(echo "$URL" | sed -E 's#^[a-z]+://##; s#/.*##')
+DIFF=$(git diff --cached -U0)
+for s in "$HOST" "$TOK"; do
+  [ -n "$s" ] && echo "$DIFF" | grep -qF -- "$s" && { echo "BLOCKED: secret in staged changes"; exit 1; }
+done
+for f in $(git diff --cached --name-only); do
+  case "$f" in PROJECT.md|IMPLEMENTATION.md|.env|data/*|screenshots/*|exports/*) echo "BLOCKED: $f must not be committed"; exit 1;; esac
+done
+exit 0

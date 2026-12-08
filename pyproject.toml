@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "netbox-netlens"
+version = "0.1.0"
+description = "Automatic layer 2 network diagrams from NetBox data"
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.12"
+dependencies = []
+classifiers = ["Framework :: Django", "Programming Language :: Python :: 3"]
+
+[tool.setuptools.packages.find]
+include = ["netbox_netlens*"]
+
+[tool.setuptools.package-data]
+netbox_netlens = ["templates/**/*", "static/**/*"]
