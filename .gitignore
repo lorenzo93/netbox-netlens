@@ -26,3 +26,6 @@ node_modules/
 htmlcov/
 dev/netbox/
 dev/local/
+
+# Session resume notes (local only)
+PROGRESS.md

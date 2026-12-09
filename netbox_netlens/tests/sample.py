@@ -22,7 +22,7 @@ def build_sample_network():
         ('access-switch', 'Access switch'),
         ('router', 'Router'),
         ('firewall', 'Firewall'),
-        ('server', 'Server'),
+        ('server', 'server'),
         ('access-point', 'Access point'),
         ('patch-panel', 'Patch panel'),
     ]:
@@ -62,36 +62,42 @@ def build_sample_network():
     prefixes[20] = Prefix.objects.create(prefix='10.0.20.0/24', vlan=vlans[20], vrf=vrf, status=PrefixStatusChoices.STATUS_ACTIVE)
     Prefix.objects.create(prefix='192.168.255.0/24', vrf=vrf, status=PrefixStatusChoices.STATUS_ACTIVE)  # OOB, no VLAN
 
-    def mkif(name, device, mode=None, untagged=None, tagged=None, speed=None, mtu=None, enabled=True, description=''):
+    def mkif(name, device, mode=None, untagged=None, tagged=None, speed=None, mtu=None, enabled=True, description='', lag=None):
         iface = Interface.objects.create(
             name=name, device=device, mode=mode, untagged_vlan=untagged,
-            speed=speed, mtu=mtu, enabled=enabled, description=description,
+            speed=speed, mtu=mtu, enabled=enabled, description=description, lag=lag,
         )
         if tagged:
             iface.tagged_vlans.set(tagged)
         return iface
 
     # core-1 Te1/1-2 in LAG Po1 (tagged 10,20,30) <-> acc-1 Te1/1-2 in LAG Po1 (tagged 10,20)
-    from dcim.models import CableTerm
+    def mk_lag(dev, name, tagged):
+        lag = Interface.objects.create(name=name, device=dev, type='lag', mode='tagged')
+        lag.tagged_vlans.set(tagged)
+        return lag
+
     def lag_pair(a_dev, b_dev, a_prefix, b_prefix, a_vlans, b_vlans, count=2):
+        lag_a = mk_lag(a_dev, 'Po1', a_vlans)
+        lag_b = mk_lag(b_dev, 'Po1', b_vlans)
         for n in range(1, count + 1):
-            ia = mkif(f'Te1/{n}', a_dev, mode='tagged', tagged=a_vlans)
-            ib = mkif(f'Te1/{n}', b_dev, mode='tagged', tagged=b_vlans)
-            Cable.objects.create(a_terminations=ia, b_terminations=ib, status=LinkStatusChoices.STATUS_CONNECTED)
+            ia = mkif(f'Te1/{n}', a_dev, mode='tagged', tagged=a_vlans, lag=lag_a)
+            ib = mkif(f'Te1/{n}', b_dev, mode='tagged', tagged=b_vlans, lag=lag_b)
+            Cable.objects.create(a_terminations=[ia], b_terminations=[ib], status=LinkStatusChoices.STATUS_CONNECTED)
 
     lag_pair(core_1, acc_1, 'a', 'b', [vlans[10], vlans[20], vlans[30]], [vlans[10], vlans[20]])
 
     # core-1 Te1/3 tagged 10,20 native 10 <-> acc-2 Te1/1 tagged 10,20,99 native 20
     ia = mkif('Te1/3', core_1, mode='tagged', untagged=vlans[10], tagged=[vlans[10], vlans[20]])
     ib = mkif('Te1/1', acc_2, mode='tagged', untagged=vlans[20], tagged=[vlans[10], vlans[20], vlans[99]])
-    Cable.objects.create(a_terminations=ia, b_terminations=ib, status=LinkStatusChoices.STATUS_CONNECTED)
+    Cable.objects.create(a_terminations=[ia], b_terminations=[ib], status=LinkStatusChoices.STATUS_CONNECTED)
 
     # acc-1 Gi1/0/1-10 access VLAN 20 <-> srv-N eth0 (no mode) with IP 10.0.20.(10+N)/24
     for n in range(1, 11):
         sw_if = mkif(f'Gi1/0/{n}', acc_1, mode='access', untagged=vlans[20])
         host_if = mkif('eth0', srv[n - 1])
         IPAddress.objects.create(address=f'10.0.20.{10 + n}/24', assigned_object=host_if, vrf=vrf)
-        Cable.objects.create(a_terminations=sw_if, b_terminations=host_if, status=LinkStatusChoices.STATUS_CONNECTED)
+        Cable.objects.create(a_terminations=[sw_if], b_terminations=[host_if], status=LinkStatusChoices.STATUS_CONNECTED)
 
     # acc-2 Gi1/0/5: access VLAN 10, no cable, IP 10.0.20.5/24 -> ip_outside_prefix
     acc2_if = mkif('Gi1/0/5', acc_2, mode='access', untagged=vlans[10])
@@ -109,25 +115,27 @@ def build_sample_network():
         IPAddress.objects.create(address=f'192.168.255.{idx}/24', assigned_object=mgmt, vrf=vrf)
 
     # acc-2 Gi1/0/1 (access 10, speed 1G, mtu 1500) <-> pp-1 front 1 ; pp-1 rear 1 <-> ap-1 eth0 (100M, mtu 9000)
-    from dcim.models import FrontPort, RearPort
+    from dcim.models import FrontPort, PortMapping, RearPort
     acc2_gi = mkif('Gi1/0/1', acc_2, mode='access', untagged=vlans[10], speed=1000000, mtu=1500)
-    front = FrontPort.objects.create(device=pp_1, name='Front 1', map_port=None)
+    front = FrontPort.objects.create(device=pp_1, name='Front 1')
     rear = RearPort.objects.create(device=pp_1, name='Rear 1')
+    # Map front 1 <-> rear 1 so CablePath traces through the patch panel
+    PortMapping.objects.create(front_port=front, rear_port=rear, front_port_position=1, rear_port_position=1)
     ap_eth = mkif('eth0', ap_1, speed=100000, mtu=9000)
     # cable acc-2 Gi1/0/1 -> pp-1 front port
-    Cable.objects.create(a_terminations=acc2_gi, b_terminations=front, status=LinkStatusChoices.STATUS_CONNECTED)
+    Cable.objects.create(a_terminations=[acc2_gi], b_terminations=[front], status=LinkStatusChoices.STATUS_CONNECTED)
     # cable pp-1 rear port -> ap-1 eth0
-    Cable.objects.create(a_terminations=rear, b_terminations=ap_eth, status=LinkStatusChoices.STATUS_CONNECTED)
+    Cable.objects.create(a_terminations=[rear], b_terminations=[ap_eth], status=LinkStatusChoices.STATUS_CONNECTED)
 
     # acc-1 Gi1/0/48 enabled=False cabled to fw-1 eth1 -> disabled_interface
     acc1_gi48 = mkif('Gi1/0/48', acc_1, enabled=False)
     fw_eth1 = mkif('eth1', fw_1)
-    Cable.objects.create(a_terminations=acc1_gi48, b_terminations=fw_eth1, status=LinkStatusChoices.STATUS_CONNECTED)
+    Cable.objects.create(a_terminations=[acc1_gi48], b_terminations=[fw_eth1], status=LinkStatusChoices.STATUS_CONNECTED)
 
     # planned cable acc-3 <-> core-1 Te1/4
     acc3_if = mkif('Te1/4', acc_3)
     core_te4 = mkif('Te1/4', core_1)
-    Cable.objects.create(a_terminations=acc3_if, b_terminations=core_te4, status=LinkStatusChoices.STATUS_PLANNED)
+    Cable.objects.create(a_terminations=[acc3_if], b_terminations=[core_te4], status=LinkStatusChoices.STATUS_PLANNED)
 
     return {
         'site': site, 'devices': all_devices, 'vlans': vlans, 'prefixes': prefixes,
