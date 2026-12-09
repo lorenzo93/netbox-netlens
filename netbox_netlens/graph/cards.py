@@ -113,7 +113,7 @@ def generic_card(obj, title=None, subtitle=None, warnings=None):
     return {
         'title': title or str(obj),
         'subtitle': subtitle or type(obj).__name__,
-        'url': obj.get_absolute_url(),
+        'url': getattr(obj, 'get_absolute_url', lambda: None)(),
         'fields': [],
         'sections': [],
         'warnings': list(warnings or []),

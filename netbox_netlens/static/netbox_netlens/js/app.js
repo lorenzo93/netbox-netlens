@@ -82,7 +82,7 @@
       findingsBtn.hidden = count === 0;
       findingsBtn.querySelector('.badge').textContent = count;
       findingsBtn.onclick = function () {
-        NL.cards.open(findingsCard(data));
+        NL.popover.open(findingsCard(data), findingsBtn);
       };
     }
 
@@ -285,10 +285,24 @@
 
   function onFilterApply() {
     // Rebuild the URL from the filter form's fields so the graph fetch sees the
-    // new values without a page navigation.
+    // new values without a page navigation. Device-filter params that are not
+    // in the form (e.g. a `site` filter from a link) are preserved from the
+    // current URL, so Apply never silently widens the scope to empty.
     var form = document.getElementById('netlens-filter-form');
     if (form) {
+      var formNames = {};
+      form.querySelectorAll('input[name], select[name], textarea[name]').forEach(function (field) {
+        if (field.name && field.name !== 'csrfmiddlewaretoken') {
+          formNames[field.name] = true;
+        }
+      });
       var params = new URLSearchParams();
+      // Preserve untouched device filters already present in the URL.
+      urlParams().forEach(function (value, key) {
+        if (!(key in formNames) && key !== 'view' && key !== 'count_only') {
+          params.set(key, value);
+        }
+      });
       form.querySelectorAll('input[name], select[name], textarea[name]').forEach(function (field) {
         if (field.disabled || field.name === 'csrfmiddlewaretoken') {
           return;

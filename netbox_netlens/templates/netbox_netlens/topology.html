@@ -88,16 +88,18 @@
       </div>
       <button type="button" class="btn btn-outline-secondary" id="netlens-fit">{% trans "Fit" %}</button>
     </div>
-    <div id="netlens-canvas" style="height: calc(100vh - 220px)"></div>
+    <div class="nl-wrap">
+      <div id="netlens-canvas" style="height: calc(100vh - 220px)"></div>
+      <div class="nl-pop" id="netlens-pop" role="dialog" aria-label="{% trans "Details" %}" hidden>
+        <div class="nl-pop-head">
+          <span class="nl-pop-title" id="netlens-pop-title"></span>
+          <button type="button" class="nl-pop-close" id="netlens-pop-close" aria-label="{% trans "Close" %}">&times;</button>
+        </div>
+        <div class="nl-pop-sub" id="netlens-pop-sub"></div>
+        <div class="nl-pop-body" id="netlens-pop-body"></div>
+      </div>
+    </div>
   </div>
-</div>
-
-<div class="offcanvas offcanvas-end" tabindex="-1" id="netlens-card" aria-labelledby="netlens-card-label">
-  <div class="offcanvas-header">
-    <h5 class="offcanvas-title" id="netlens-card-label"></h5>
-    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="{% trans "Close" %}"></button>
-  </div>
-  <div class="offcanvas-body" id="netlens-card-body"></div>
 </div>
 
 {{ config|json_script:"netlens-config" }}
@@ -111,6 +113,7 @@
 <script src="{% static 'netbox_netlens/js/icons.js' %}"></script>
 <script src="{% static 'netbox_netlens/js/api.js' %}"></script>
 <script src="{% static 'netbox_netlens/js/cards.js' %}"></script>
+<script src="{% static 'netbox_netlens/js/popover.js' %}"></script>
 <script src="{% static 'netbox_netlens/js/physical.js' %}"></script>
 <script src="{% static 'netbox_netlens/js/logical.js' %}"></script>
 <script src="{% static 'netbox_netlens/js/export.js' %}"></script>

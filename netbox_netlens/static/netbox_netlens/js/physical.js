@@ -142,18 +142,35 @@
       }
 
       // Lines run between the node-box borders (not the centers).
-      function lineCoords(el, d) {
+      function lineEnds(d) {
         var a = positions[d.source], b = positions[d.target];
         var na = nodeById[d.source], nb = nodeById[d.target];
         if (!a || !b || !na || !nb) {
           return null;
         }
-        var p1 = borderPoint(a, b, dimsOf(na));
-        var p2 = borderPoint(b, a, dimsOf(nb));
-        el.setAttribute('x1', p1[0]);
-        el.setAttribute('y1', p1[1]);
-        el.setAttribute('x2', p2[0]);
-        el.setAttribute('y2', p2[1]);
+        return {
+          p1: borderPoint(a, b, dimsOf(na)),
+          p2: borderPoint(b, a, dimsOf(nb))
+        };
+      }
+      function lineCoords(el, d) {
+        var e = lineEnds(d);
+        if (!e) {
+          return;
+        }
+        el.setAttribute('x1', e.p1[0]);
+        el.setAttribute('y1', e.p1[1]);
+        el.setAttribute('x2', e.p2[0]);
+        el.setAttribute('y2', e.p2[1]);
+      }
+      // Point at fraction t along the visible (border-to-border) line segment.
+      function pointOnLine(d, t) {
+        var e = lineEnds(d);
+        if (!e) {
+          return [0, 0];
+        }
+        return [e.p1[0] + t * (e.p2[0] - e.p1[0]),
+                e.p1[1] + t * (e.p2[1] - e.p1[1])];
       }
       var lineSel = g.selectAll('line.nl-line')
         .data(lines, function (d) { return d.id; })
@@ -180,22 +197,19 @@
           return null;
         });
 
-      // Interface name labels along lines.
-      if (state.showIfNames) {
-        g.selectAll('text.nl-line-label')
-          .data(lines.filter(function (l) { return l.source_label; }), function (d) { return d.id; })
-          .join('text')
-          .attr('class', 'nl-line-label')
-          .attr('x', function (d) {
-            var a = positions[d.source], b = positions[d.target];
-            return a && b ? (a[0] + 0.25 * (b[0] - a[0])) : 0;
-          })
-          .attr('y', function (d) {
-            var a = positions[d.source], b = positions[d.target];
-            return a && b ? (a[1] + 0.25 * (b[1] - a[1])) : 0;
-          })
-          .attr('text-anchor', 'middle')
-          .text(function (d) { return d.source_label; });
+      // Interface name labels along lines. They are positioned along the
+      // visible (border-to-border) segment so they follow dragged nodes.
+      var lineLabelSel = g.selectAll('text.nl-line-label')
+        .data(lines.filter(function (l) { return l.source_label; }), function (d) { return d.id; })
+        .join('text')
+        .attr('class', 'nl-line-label')
+        .attr('text-anchor', 'middle')
+        .text(function (d) { return d.source_label; });
+      if (lineLabelSel.size()) {
+        lineLabelSel.each(function (d) {
+          var p = pointOnLine(d, 0.25);
+          d3.select(this).attr('x', p[0]).attr('y', p[1] - 4);
+        });
       }
 
       // Drag nodes; on drag end optionally save positions.
@@ -208,6 +222,10 @@
           d3.select(this).attr('transform',
             'translate(' + (p[0] - dim.w / 2) + ',' + (p[1] - dim.h / 2) + ')');
           lineSel.each(function (l) { lineCoords(this, l); });
+          lineLabelSel.each(function (l) {
+            var pt = pointOnLine(l, 0.25);
+            d3.select(this).attr('x', pt[0]).attr('y', pt[1] - 4);
+          });
         })
         .on('end', function () {
           if (state.savePositions) {
@@ -227,14 +245,14 @@
           NL.rerender();
           return;
         }
-        NL.cards.open(data.cards[d.card] || null);
+        NL.popover.open(data.cards[d.card] || null, event);
       });
       lineSel.on('click', function (event, d) {
         event.stopPropagation();
-        NL.cards.open(data.cards[d.card] || null);
+        NL.popover.open(data.cards[d.card] || null, event);
       });
       svg.on('click', function () {
-        NL.closeCard();
+        NL.popover.close();
       });
 
       NL.fitButton = function () {

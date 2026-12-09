@@ -19,6 +19,7 @@ def finalize(data, nodes, lines, bars, memberships, vlans, frames, groups):
     findings.sort(key=lambda f: (f['check'], f['message']))
 
     cards = _cards(data, nodes, findings)
+    _line_cards(data, lines, cards)
 
     return {
         'view': data.view,
@@ -222,3 +223,26 @@ def _vm_card(vm, warnings):
     card = vm_card(vm)
     card['warnings'] = warnings
     return card
+
+
+def _line_cards(data, lines, cards):
+    """Attach a card to every line whose `card` key has no entry yet.
+
+    Node cards cover devices/VMs; link cards (cables, LAGs, wireless, circuits)
+    were missing, so clicking a line opened an empty popover.
+    """
+    from netbox_netlens.graph.cards import cable_card, generic_card
+
+    cables = {c.pk: c for c in getattr(data, 'cables', None) or []}
+    for line in lines:
+        card_id = line.get('card')
+        if not card_id or card_id in cards:
+            continue
+        if card_id.startswith('cable:'):
+            cable = cables.get(int(card_id.split(':', 1)[1]))
+            if cable is not None:
+                cards[card_id] = cable_card(cable, warnings=line.get('warnings') or [])
+                continue
+        cards[card_id] = generic_card(
+            line, title=line.get('label') or line.get('source_label') or card_id,
+            subtitle=str(line.get('kind') or 'link'), warnings=line.get('warnings') or [])

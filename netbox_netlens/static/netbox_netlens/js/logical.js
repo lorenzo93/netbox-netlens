@@ -190,14 +190,14 @@
 
     nodeSel.on('click', function (event, d) {
       event.stopPropagation();
-      NL.cards.open(data.cards[d.card] || null);
+      NL.popover.open(data.cards[d.card] || null, event);
     });
     barSel.on('click', function (event, d) {
       event.stopPropagation();
-      NL.cards.open(data.cards[d.card] || null);
+      NL.popover.open(data.cards[d.card] || null, event);
     });
     svg.on('click', function () {
-      NL.closeCard();
+      NL.popover.close();
     });
 
     NL.fitButton = function () {
