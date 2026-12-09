@@ -14,7 +14,8 @@
       .attr('width', '100%')
       .attr('height', '100%')
       .attr('viewBox', '0 0 1200 800')
-      .attr('preserveAspectRatio', 'xMidYMid meet');
+      .attr('preserveAspectRatio', 'xMidYMid meet')
+      .style('display', 'block');
 
     var g = svg.append('g').attr('class', 'zoom-layer');
     svg.call(d3.zoom()
@@ -37,10 +38,11 @@
         return 'translate(0,' + (BAR_Y0 + i * BAR_GAP) + ')';
       });
 
+    var barWidth = Math.max(800, (data.nodes || []).length * COL_W);
     barSel.append('rect')
       .attr('x', 0)
       .attr('y', -BAR_H / 2)
-      .attr('width', Math.max(800, (data.nodes || []).length * COL_W))
+      .attr('width', barWidth)
       .attr('height', BAR_H)
       .attr('rx', BAR_H / 2)
       .attr('fill', function (d) { return d.color; })
@@ -49,13 +51,15 @@
       .attr('stroke-dasharray', function (d) { return d.dashed ? '4 3' : null; });
 
     barSel.append('text')
-      .attr('x', -8)
+      .attr('x', barWidth + 10)
       .attr('y', 4)
-      .attr('text-anchor', 'end')
+      .attr('text-anchor', 'start')
       .attr('class', 'nl-bar-label')
-      .text(function (d) { return d.label; });
+      .text(function (d) { return d.label + (d.no_prefix ? ' (no prefix)' : ''); });
 
     // Memberships: vertical line from node to bar, dot at the bar.
+    // Bars are re-sorted by the barycenter sweeps inside layoutNodes, so read
+    // the final order from the DOM-independent order of `bars` here.
     var barY = {};
     bars.forEach(function (bar, i) {
       barY[bar.id] = BAR_Y0 + i * BAR_GAP;
@@ -65,13 +69,20 @@
       nodeY[n.id] = n._y;
     });
 
+    var nodeX = {};
+    (data.nodes || []).forEach(function (n) {
+      nodeX[n.id] = (n._x || 0) + NODE_W / 2;
+    });
+    var barById = {};
+    bars.forEach(function (b) { barById[b.id] = b; });
+
     g.selectAll('line.nl-member')
       .data(memberships, function (d) { return d.id; })
       .join('line')
       .attr('class', 'nl-member')
-      .attr('x1', function (d) { return (nodeY[d.node] || 0) + NODE_W / 2; })
+      .attr('x1', function (d) { return nodeX[d.node] || 0; })
       .attr('y1', function (d) { return nodeY[d.node] || 0; })
-      .attr('x2', function (d) { return (nodeY[d.node] || 0) + NODE_W / 2; })
+      .attr('x2', function (d) { return nodeX[d.node] || 0; })
       .attr('y2', function (d) { return barY[d.bar]; })
       .attr('stroke', 'var(--nl-line)')
       .attr('stroke-width', 1);
@@ -80,18 +91,15 @@
       .data(memberships, function (d) { return d.id; })
       .join('circle')
       .attr('class', 'nl-dot')
-      .attr('cx', function (d) { return (nodeY[d.node] || 0) + NODE_W / 2; })
+      .attr('cx', function (d) { return nodeX[d.node] || 0; })
       .attr('cy', function (d) { return barY[d.bar]; })
       .attr('r', 5)
       .attr('fill', function (d) {
-        var bar = bars.find(function (b) { return b.id === d.bar; });
-        return bar ? bar.color : '#94a3b8';
-      })
-      .attr('fill', function (d) {
-        return d.dot === 'hollow' ? 'var(--nl-bg, #fff)' : (bars.find(function (b) { return b.id === d.bar; }) || {}).color;
+        var bar = barById[d.bar];
+        return d.dot === 'hollow' ? 'var(--nl-bg, #fff)' : (bar ? bar.color : '#94a3b8');
       })
       .attr('stroke', function (d) {
-        var bar = bars.find(function (b) { return b.id === d.bar; });
+        var bar = barById[d.bar];
         return bar ? bar.color : '#94a3b8';
       });
 
@@ -143,6 +151,48 @@
         instance.hide();
       }
     });
+
+    NL.fitButton = function () {
+      fitTo();
+    };
+    fitTo();
+  }
+
+  // Fit all content into the SVG viewport via the viewBox (§9.7 own layout).
+  function fitTo() {
+    var svgEl = document.querySelector('#netlens-canvas svg');
+    if (!svgEl) {
+      return;
+    }
+    // Fit the drawn content. The viewBox keeps the SVG's on-screen aspect so
+    // the preserveAspectRatio meet-fit does not letterbox it: pad the content
+    // box until its aspect matches the element's box.
+    var pad = 40;
+    var bb;
+    try {
+      bb = svgEl.getBBox();
+    } catch (e) {
+      bb = null;
+    }
+    if (!bb || !bb.width) {
+      return;
+    }
+    var box = svgEl.getBoundingClientRect();
+    if (!box.width || !box.height) {
+      return;
+    }
+    var contentW = bb.width + pad * 2;
+    var contentH = bb.height + pad * 2;
+    var aspect = box.width / box.height;
+    if (contentW / contentH < aspect) {
+      contentW = contentH * aspect;
+    } else {
+      contentH = contentW / aspect;
+    }
+    var cx = bb.x + bb.width / 2;
+    var cy = bb.y + bb.height / 2;
+    svgEl.setAttribute('viewBox', (cx - contentW / 2) + ' ' + (cy - contentH / 2) + ' ' +
+      contentW + ' ' + contentH);
   }
 
   // Own layout: rows by kind, barycenter sweeps (§9.7).
