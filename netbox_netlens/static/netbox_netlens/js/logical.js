@@ -1,12 +1,24 @@
 (function (NL) {
   'use strict';
 
-  var NODE_W = 44;
-  var NODE_H = 60;
+  // Node boxes, styled after the prototype (rounded rect, label inside, icon
+  // beside the label). Tier 0/1 are wide (purple/teal), tier 2 medium,
+  // tier 3/end compact (gray).
+  var DIM_TIER = [
+    {w: 150, h: 48, icon: 24},
+    {w: 130, h: 48, icon: 24},
+    {w: 110, h: 40, icon: 20},
+    {w: 84, h: 40, icon: 20}
+  ];
+
+  function dimsOf(node) {
+    return DIM_TIER[node.tier] || DIM_TIER[3];
+  }
+  NL.dimsOf = NL.dimsOf || dimsOf;
+
   var BAR_H = 6;
   var BAR_GAP = 48;
   var BAR_Y0 = 140;
-  var COL_W = 90;
 
   function render(container, data, state) {
     container.textContent = '';
@@ -38,7 +50,7 @@
         return 'translate(0,' + (BAR_Y0 + i * BAR_GAP) + ')';
       });
 
-    var barWidth = Math.max(800, (data.nodes || []).length * COL_W);
+    var barWidth = Math.max(800, (data.nodes || []).length * 100);
     var barRect = barSel.append('rect')
       .attr('x', 0)
       .attr('y', -BAR_H / 2)
@@ -86,17 +98,37 @@
 
     var nodeX = {};
     (data.nodes || []).forEach(function (n) {
-      nodeX[n.id] = (n._x || 0) + NODE_W / 2;
+      nodeX[n.id] = n._x;
     });
     var barById = {};
     bars.forEach(function (b) { barById[b.id] = b; });
 
+    // Membership lines run from the node-box border to the bar, not from the
+    // node center (the center is behind the icon).
+    var nodeTier = {};
+    (data.nodes || []).forEach(function (n) {
+      nodeTier[n.id] = n.tier;
+    });
+    function memberY1(d) {
+      var y = nodeY[d.node];
+      if (y === undefined) {
+        return 0;
+      }
+      var barCenter = barY[d.bar];
+      if (barCenter === undefined) {
+        return y;
+      }
+      // Node rows sit above or below the bars; connect at the box edge facing
+      // the bars.
+      var hh = (DIM_TIER[nodeTier[d.node]] || DIM_TIER[3]).h / 2;
+      return barCenter > y ? y + hh : y - hh;
+    }
     g.selectAll('line.nl-member')
       .data(memberships, function (d) { return d.id; })
       .join('line')
       .attr('class', 'nl-member')
       .attr('x1', function (d) { return nodeX[d.node] || 0; })
-      .attr('y1', function (d) { return nodeY[d.node] || 0; })
+      .attr('y1', memberY1)
       .attr('x2', function (d) { return nodeX[d.node] || 0; })
       .attr('y2', function (d) { return barY[d.bar]; })
       .attr('stroke', 'var(--nl-line)')
@@ -122,34 +154,38 @@
     var nodeSel = g.selectAll('g.node')
       .data(data.nodes || [], function (d) { return d.id; })
       .join('g')
-      .attr('class', 'node')
+      .attr('class', function (d) { return 'node nl-node nl-kind-' + d.tier; })
       .attr('transform', function (d) {
-        return 'translate(' + ((d._x || 0) - NODE_W / 2) + ',' + ((d._y || 0) - NODE_H / 2) + ')';
+        var dim = dimsOf(d);
+        return 'translate(' + ((d._x || 0) - dim.w / 2) + ',' + ((d._y || 0) - dim.h / 2) + ')';
       })
       .style('opacity', function (d) {
         return d.unconnected ? 0.5 : 1;
       });
 
     nodeSel.append('rect')
-      .attr('width', NODE_W)
-      .attr('height', NODE_W)
+      .attr('width', function (d) { return dimsOf(d).w; })
+      .attr('height', function (d) { return dimsOf(d).h; })
       .attr('rx', 8)
-      .attr('fill', function (d) { return d.color; })
-      .attr('fill-opacity', 0.15)
-      .attr('stroke', function (d) { return d.color; })
-      .attr('stroke-width', 1.5)
+      .attr('stroke-width', 1)
       .attr('stroke-dasharray', function (d) { return d.planned ? '4 3' : null; });
 
+    // The MDI icon sits inside the box, left of the label (prototype style).
     nodeSel.append('path')
+      .attr('class', 'nl-node-icon')
       .attr('d', function (d) { return NL.iconPath(d.icon); })
-      .attr('transform', 'translate(10,10)')
-      .attr('fill', function (d) { return d.color; });
+      .attr('transform', function (d) {
+        var dim = dimsOf(d);
+        var scale = dim.icon / 24;
+        return 'translate(10,' + ((dim.h - dim.icon) / 2) + ') scale(' + scale + ')';
+      });
 
     nodeSel.append('text')
-      .attr('x', NODE_W / 2)
-      .attr('y', NODE_W + 14)
-      .attr('text-anchor', 'middle')
-      .attr('class', 'nl-node-label')
+      .attr('x', function (d) { return 10 + dimsOf(d).icon + 8; })
+      .attr('y', function (d) { return dimsOf(d).h / 2; })
+      .attr('dominant-baseline', 'central')
+      .attr('text-anchor', 'start')
+      .attr('class', function (d) { return d.tier === 3 ? 'nl-node-sublabel' : 'nl-node-label'; })
       .text(function (d) { return d.label; });
 
     nodeSel.on('click', function (event, d) {
@@ -266,12 +302,13 @@
 
     var lastBarY = BAR_Y0 + Math.max(0, bars.length - 1) * BAR_GAP;
     var endY = lastBarY + 140;
+    var colWidth = 170;
     switches.forEach(function (n, i) {
-      n._x = 80 + i * COL_W;
+      n._x = 80 + dimsOf(n).w / 2 + i * colWidth;
       n._y = 0;
     });
     ends.forEach(function (n, i) {
-      n._x = 80 + i * COL_W;
+      n._x = 80 + dimsOf(n).w / 2 + i * colWidth;
       n._y = endY;
     });
 

@@ -7,8 +7,21 @@
 {% block title %}NetLens{% endblock %}
 
 {% block content %}
-<div class="row netlens-layout">
-  <div class="col-3 netlens-filters d-print-none">
+<ul class="nav nav-tabs" id="netlens-tabs">
+  <li class="nav-item" role="presentation">
+    <button class="nav-link active" type="button" data-nl-tab="filters" id="netlens-tab-filters">
+      <i class="mdi mdi-filter-variant" aria-hidden="true"></i> {% trans "Filters" %}
+    </button>
+  </li>
+  <li class="nav-item" role="presentation">
+    <button class="nav-link" type="button" data-nl-tab="drawing" id="netlens-tab-drawing">
+      <i class="mdi mdi-graph" aria-hidden="true"></i> {% trans "Drawing" %}
+    </button>
+  </li>
+</ul>
+
+<div class="tab-content pt-3">
+  <div class="tab-pane fade show active" id="netlens-pane-filters" role="tabpanel">
     <form method="get" action="." id="netlens-filter-form">
       {% for field in filter_form.hidden_fields %}
         {{ field }}
@@ -28,7 +41,7 @@
       </div>
       <div class="sticky-actions sticky-actions-footer d-print-none">
         <div class="btn-list">
-          <button type="submit" class="btn btn-primary">
+          <button type="submit" class="btn btn-primary" id="netlens-apply">
             <i class="mdi mdi-magnify" aria-hidden="true"></i> {% trans "Apply" %}
           </button>
           <button type="button" class="btn btn-outline-secondary" id="netlens-save-defaults">
@@ -38,7 +51,7 @@
       </div>
     </form>
   </div>
-  <div class="col-9 netlens-main">
+  <div class="tab-pane fade" id="netlens-pane-drawing" role="tabpanel">
     <div class="d-flex flex-wrap gap-2 mb-2" id="netlens-toolbar">
       <div class="btn-group" role="group" aria-label="{% trans "View" %}">
         <input type="radio" class="btn-check" name="view" id="netlens-view-physical" value="physical" checked>

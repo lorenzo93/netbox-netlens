@@ -1,8 +1,20 @@
 (function (NL) {
   'use strict';
 
-  var NODE_W = 44;
-  var NODE_H = 60;
+  // Node boxes, styled after the prototype (rounded rect, label inside, icon
+  // beside the label). Tier 0/1 are wide (purple/teal), tier 2 medium,
+  // tier 3/end compact (gray).
+  var DIM_TIER = [
+    {w: 150, h: 48, icon: 24},
+    {w: 130, h: 48, icon: 24},
+    {w: 110, h: 40, icon: 20},
+    {w: 84, h: 40, icon: 20}
+  ];
+
+  function dimsOf(node) {
+    return DIM_TIER[node.tier] || DIM_TIER[3];
+  }
+  NL.dimsOf = dimsOf;
 
   function partitionOf(node) {
     if (node.kind === 'patchpanel') {
@@ -32,6 +44,8 @@
 
     var nodes = visibleNodes(data, state);
     var lines = visibleLines(data, state);
+    var nodeById = {};
+    nodes.forEach(function (n) { nodeById[n.id] = n; });
 
     // --- ELK layout ---------------------------------------------------------
     var layout = {
@@ -46,10 +60,11 @@
         'elk.edgeRouting': 'POLYLINE'
       },
       children: nodes.map(function (n) {
+        var dim = dimsOf(n);
         return {
           id: n.id,
-          width: NODE_W,
-          height: NODE_H,
+          width: dim.w,
+          height: dim.h,
           layoutOptions: {'elk.partitioning.partition': String(partitionOf(n))}
         };
       }),
@@ -77,42 +92,46 @@
       var nodeSel = g.selectAll('g.node')
         .data(nodes, function (d) { return d.id; })
         .join('g')
-        .attr('class', 'node')
+        .attr('class', function (d) { return 'node nl-node nl-kind-' + d.tier; })
         .attr('transform', function (d) {
           var p = positions[d.id] || [0, 0];
-          return 'translate(' + (p[0] - NODE_W / 2) + ',' + (p[1] - NODE_H / 2) + ')';
+          return 'translate(' + (p[0] - dimsOf(d).w / 2) + ',' + (p[1] - dimsOf(d).h / 2) + ')';
         })
         .style('opacity', function (d) {
           return d.unconnected ? 0.5 : 1;
         });
 
       nodeSel.append('rect')
-        .attr('width', NODE_W)
-        .attr('height', NODE_W)
+        .attr('width', function (d) { return dimsOf(d).w; })
+        .attr('height', function (d) { return dimsOf(d).h; })
         .attr('rx', 8)
-        .attr('fill', function (d) { return d.color; })
-        .attr('fill-opacity', 0.15)
-        .attr('stroke', function (d) { return d.color; })
-        .attr('stroke-width', 1.5)
+        .attr('stroke-width', 1)
         .attr('stroke-dasharray', function (d) { return d.planned ? '4 3' : null; });
 
+      // The MDI icon sits inside the box, left of the label (prototype style).
       nodeSel.append('path')
+        .attr('class', 'nl-node-icon')
         .attr('d', function (d) { return NL.iconPath(d.icon); })
-        .attr('transform', 'translate(10,10) scale(1)')
-        .attr('fill', function (d) { return d.color; });
+        .attr('transform', function (d) {
+          var dim = dimsOf(d);
+          var scale = dim.icon / 24;
+          return 'translate(10,' + ((dim.h - dim.icon) / 2) + ') scale(' + scale + ')';
+        });
 
+      // Label inside the box, right of the icon; optional IP sublabel below it.
       var nodeText = nodeSel.append('text')
-        .attr('x', NODE_W / 2)
-        .attr('y', NODE_W + 16)
-        .attr('text-anchor', 'middle')
-        .attr('class', 'nl-node-label')
+        .attr('x', function (d) { return 10 + dimsOf(d).icon + 8; })
+        .attr('y', function (d) { return dimsOf(d).h / 2; })
+        .attr('dominant-baseline', 'central')
+        .attr('text-anchor', 'start')
+        .attr('class', function (d) { return d.tier === 3 ? 'nl-node-sublabel' : 'nl-node-label'; })
         .text(function (d) { return d.label; });
 
       // IP addresses under the label when the toggle is on (§9.6).
       if (state.showIps) {
         nodeText.append('tspan')
-          .attr('x', NODE_W / 2)
-          .attr('dy', 14)
+          .attr('x', function (d) { return 10 + dimsOf(d).icon + 8; })
+          .attr('dy', function (d) { return dimsOf(d).h >= 44 ? -1 : 13; })
           .attr('class', 'nl-node-sublabel')
           .text(function (d) {
             if (state.selectedVlan && d.ip_by_vlan && d.ip_by_vlan[state.selectedVlan]) {
@@ -122,15 +141,25 @@
           });
       }
 
-      // Lines as straight segments between node centers.
+      // Lines run between the node-box borders (not the centers).
+      function lineCoords(el, d) {
+        var a = positions[d.source], b = positions[d.target];
+        var na = nodeById[d.source], nb = nodeById[d.target];
+        if (!a || !b || !na || !nb) {
+          return null;
+        }
+        var p1 = borderPoint(a, b, dimsOf(na));
+        var p2 = borderPoint(b, a, dimsOf(nb));
+        el.setAttribute('x1', p1[0]);
+        el.setAttribute('y1', p1[1]);
+        el.setAttribute('x2', p2[0]);
+        el.setAttribute('y2', p2[1]);
+      }
       var lineSel = g.selectAll('line.nl-line')
         .data(lines, function (d) { return d.id; })
         .join('line')
         .attr('class', 'nl-line')
-        .attr('x1', function (d) { var p = positions[d.source]; return p ? p[0] : 0; })
-        .attr('y1', function (d) { var p = positions[d.source]; return p ? p[1] : 0; })
-        .attr('x2', function (d) { var p = positions[d.target]; return p ? p[0] : 0; })
-        .attr('y2', function (d) { var p = positions[d.target]; return p ? p[1] : 0; })
+        .each(function (d) { lineCoords(this, d); })
         .attr('stroke', function (d) {
           if (d.planned) {
             return 'var(--nl-planned)';
@@ -175,12 +204,10 @@
           var p = positions[d.id];
           p[0] += event.dx;
           p[1] += event.dy;
+          var dim = dimsOf(d);
           d3.select(this).attr('transform',
-            'translate(' + (p[0] - NODE_W / 2) + ',' + (p[1] - NODE_H / 2) + ')');
-          lineSel.attr('x1', function (l) { var q = positions[l.source]; return q ? q[0] : 0; })
-            .attr('y1', function (l) { var q = positions[l.source]; return q ? q[1] : 0; })
-            .attr('x2', function (l) { var q = positions[l.target]; return q ? q[0] : 0; })
-            .attr('y2', function (l) { var q = positions[l.target]; return q ? q[1] : 0; });
+            'translate(' + (p[0] - dim.w / 2) + ',' + (p[1] - dim.h / 2) + ')');
+          lineSel.each(function (l) { lineCoords(this, l); });
         })
         .on('end', function () {
           if (state.savePositions) {
@@ -211,9 +238,9 @@
       });
 
       NL.fitButton = function () {
-        fitTo(extentOf(positions));
+        fitTo(extentOf(positions, nodeById));
       };
-      fitTo(extentOf(positions));
+      fitTo(extentOf(positions, nodeById));
     }).catch(function (err) {
       container.textContent = NL.CONFIG.strings.error + ' ' + err;
     });
@@ -231,19 +258,41 @@
     svgEl.setAttribute('viewBox', (extent.x - pad) + ' ' + (extent.y - pad) + ' ' + w + ' ' + h);
   }
 
-  function extentOf(positions) {
+  function extentOf(positions, nodeById) {
     var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     Object.keys(positions).forEach(function (id) {
       var p = positions[id];
-      if (p[0] - NODE_W / 2 < minX) { minX = p[0] - NODE_W / 2; }
-      if (p[1] - NODE_H / 2 < minY) { minY = p[1] - NODE_H / 2; }
-      if (p[0] + NODE_W / 2 > maxX) { maxX = p[0] + NODE_W / 2; }
-      if (p[1] + NODE_H / 2 > maxY) { maxY = p[1] + NODE_H / 2; }
+      var dim = (nodeById[id] && dimsOf(nodeById[id])) || DIM_TIER[3];
+      if (p[0] - dim.w / 2 < minX) { minX = p[0] - dim.w / 2; }
+      if (p[1] - dim.h / 2 < minY) { minY = p[1] - dim.h / 2; }
+      if (p[0] + dim.w / 2 > maxX) { maxX = p[0] + dim.w / 2; }
+      if (p[1] + dim.h / 2 > maxY) { maxY = p[1] + dim.h / 2; }
     });
     if (minX === Infinity) {
       return null;
     }
     return {x: minX, y: minY, w: maxX - minX, h: maxY - minY};
+  }
+
+  // Line endpoints on the node border, not the node center: the line must start
+  // at the edge of the box, not underneath the icon.
+  function borderPoint(pos, toward, dims) {
+    if (!pos || !toward) {
+      return pos || [0, 0];
+    }
+    var dx = toward[0] - pos[0];
+    var dy = toward[1] - pos[1];
+    var len = Math.sqrt(dx * dx + dy * dy);
+    if (!len) {
+      return pos;
+    }
+    var ux = dx / len, uy = dy / len;
+    // Half-extents of the node box.
+    var hw = dims.w / 2, hh = dims.h / 2;
+    var tx = ux !== 0 ? hw / Math.abs(ux) : Infinity;
+    var ty = uy !== 0 ? hh / Math.abs(uy) : Infinity;
+    var t = Math.min(tx, ty);
+    return [pos[0] + ux * t, pos[1] + uy * t];
   }
 
   function visibleNodes(data, state) {

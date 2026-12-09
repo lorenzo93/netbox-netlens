@@ -229,6 +229,7 @@
     var hasFilter = Object.keys(params).some(function (key) {
       return key !== 'view' && key !== 'count_only' && key !== 'vlan';
     });
+
     if (!hasFilter) {
       container.textContent = NL.CONFIG.strings.empty_scope;
       currentData = null;
@@ -257,6 +258,52 @@
     });
   }
 
+  NL.NL_TABS = {
+    show: function (name) {
+      document.querySelectorAll('#netlens-tabs [data-nl-tab]').forEach(function (btn) {
+        var active = btn.getAttribute('data-nl-tab') === name;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      document.querySelectorAll('#netlens-pane-filters, #netlens-pane-drawing').forEach(function (pane) {
+        var active = pane.id === 'netlens-pane-' + name;
+        pane.classList.toggle('show', active);
+        pane.classList.toggle('active', active);
+      });
+      if (name === 'drawing') {
+        // Give the pane its layout, then fit the drawing.
+        if (NL.fitButton) {
+          NL.fitButton();
+        }
+      }
+    },
+    current: function () {
+      var active = document.querySelector('#netlens-tabs [data-nl-tab].active');
+      return active ? active.getAttribute('data-nl-tab') : 'filters';
+    }
+  };
+
+  function onFilterApply() {
+    // Rebuild the URL from the filter form's fields so the graph fetch sees the
+    // new values without a page navigation.
+    var form = document.getElementById('netlens-filter-form');
+    if (form) {
+      var params = new URLSearchParams();
+      form.querySelectorAll('input[name], select[name], textarea[name]').forEach(function (field) {
+        if (field.disabled || field.name === 'csrfmiddlewaretoken') {
+          return;
+        }
+        var value = field.type === 'checkbox' ? (field.checked ? '1' : '') : field.value;
+        if (value) {
+          params.set(field.name, value);
+        }
+      });
+      window.history.replaceState(null, '', window.location.pathname + '?' + params.toString());
+    }
+    load();
+    NL.NL_TABS.show('drawing');
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     NL.CONFIG = JSON.parse(document.getElementById('netlens-config').textContent);
     // The django-debug-toolbar panel overlays the page in dev; hide it.
@@ -267,6 +314,21 @@
     var params = urlParams();
     NL.state.view = params.get('view') === 'logical' ? 'logical' : 'physical';
     NL.state.selectedVlan = params.get('vlan');
+
+    // Tab navigation: the "Filters" tab holds the form; "Apply" jumps to the
+    // drawing tab and loads the graph.
+    document.querySelectorAll('#netlens-tabs [data-nl-tab]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        NL.NL_TABS.show(btn.getAttribute('data-nl-tab'));
+      });
+    });
+    var applyBtn = document.getElementById('netlens-apply');
+    if (applyBtn) {
+      applyBtn.addEventListener('click', function (event) {
+        event.preventDefault();
+        onFilterApply();
+      });
+    }
     load();
   });
 })(window.NetLens = window.NetLens || {});

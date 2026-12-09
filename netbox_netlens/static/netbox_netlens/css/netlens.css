@@ -6,6 +6,14 @@
   --nl-planned: #f59e0b;
   --nl-warn: #f59e0b;
   --nl-dim-opacity: 0.15;
+  /* Node-box palettes (prototype: purple for core, teal for access, gray for
+     end devices), light-dark pairs so the browser picks per theme. */
+  --nl-purple-fill: light-dark(#eeedfe, #3c3489);
+  --nl-purple-stroke: light-dark(#534ab7, #afa9ec);
+  --nl-teal-fill: light-dark(#e1f5ee, #085041);
+  --nl-teal-stroke: light-dark(#0f6e56, #5dcaa5);
+  --nl-gray-fill: light-dark(#f1efe8, #444441);
+  --nl-gray-stroke: light-dark(#5f5e5a, #b4b2a9);
 }
 
 [data-bs-theme="dark"] {
@@ -19,8 +27,31 @@
 }
 
 .nl-node-label {
-  font-size: 12px;
+  font-size: 14px;
+  font-weight: 500;
   fill: var(--nl-text);
+}
+
+.nl-node-sublabel {
+  font-size: 12px;
+  fill: var(--nl-muted);
+}
+
+/* Node boxes tinted by kind: tier 0/1 purple, tier 2 teal, tier 3 gray
+   (prototype CLS). The MDI icon keeps the tier color (d.color). */
+.nl-node.nl-kind-0 rect, .nl-node.nl-kind-1 rect {
+  fill: var(--nl-purple-fill);
+  stroke: var(--nl-purple-stroke);
+}
+
+.nl-node.nl-kind-2 rect {
+  fill: var(--nl-teal-fill);
+  stroke: var(--nl-teal-stroke);
+}
+
+.nl-node.nl-kind-3 rect {
+  fill: var(--nl-gray-fill);
+  stroke: var(--nl-gray-stroke);
 }
 
 .nl-line-label {
