@@ -1,6 +1,20 @@
 (function (NL) {
   'use strict';
 
+  NL.CHECK_LABELS = {
+    vlan_mismatch: 'VLAN mismatch',
+    native_vlan_mismatch: 'Native VLAN mismatch',
+    speed_mismatch: 'Speed mismatch',
+    mtu_mismatch: 'MTU mismatch',
+    disabled_interface: 'Disabled interface',
+    orphan_vlan: 'Orphan VLAN',
+    vlan_without_prefix: 'VLAN without prefix',
+    ip_outside_prefix: 'IP outside prefix',
+    duplicate_ip: 'Duplicate IP',
+    unconnected_device: 'Unconnected device',
+    planned_object: 'Planned object'
+  };
+
   function open(card) {
     if (!card) {
       return;
@@ -11,7 +25,14 @@
       return;
     }
     body.textContent = '';
-    title.textContent = card.title || '';
+    title.textContent = '';
+    title.appendChild(document.createTextNode(card.title || ''));
+    if (card.check) {
+      title.appendChild(NL.el('span', {
+        class: 'badge text-bg-warning ms-2',
+        text: NL.CHECK_LABELS[card.check] || card.check
+      }));
+    }
 
     if (card.url) {
       var link = NL.el('a', {href: card.url, target: '_blank', rel: 'noopener'},
@@ -71,12 +92,48 @@
     });
 
     (card.warnings || []).forEach(function (warning) {
-      body.appendChild(NL.el('div', {class: 'alert alert-warning py-1', text: warning}));
+      var div = NL.el('div', {class: 'alert alert-warning py-1'});
+      if (typeof warning === 'object' && warning !== null) {
+        div.appendChild(NL.el('strong', {
+          class: 'me-1',
+          text: NL.CHECK_LABELS[warning.check] || warning.check
+        }));
+        div.appendChild(document.createTextNode(': ' + (warning.message || '')));
+      } else {
+        div.textContent = warning;
+      }
+      body.appendChild(div);
     });
 
-    var offcanvas = bootstrap.Offcanvas.getOrCreateInstance(document.getElementById('netlens-card'));
-    offcanvas.show();
+    if (card.custom) {
+      body.appendChild(card.custom);
+    }
+
+    show(true);
   }
 
-  NL.cards = {open: open};
+  function close() {
+    show(false);
+  }
+
+  // NetBox's netbox.js bundle does not expose a `bootstrap` global, so the
+  // offcanvas is toggled with classes + a manual backdrop.
+  function show(visible) {
+    var el = document.getElementById('netlens-card');
+    if (!el) {
+      return;
+    }
+    el.classList.toggle('showing', visible);
+    el.classList.toggle('show', visible);
+    document.querySelectorAll('.offcanvas-backdrop').forEach(function (b) { b.remove(); });
+    if (visible) {
+      var backdrop = document.createElement('div');
+      backdrop.className = 'offcanvas-backdrop fade show';
+      backdrop.addEventListener('click', close);
+      document.body.appendChild(backdrop);
+    }
+  }
+
+  NL.cards = {open: open, close: close};
+  NL.closeCard = close;
 })(window.NetLens = window.NetLens || {});

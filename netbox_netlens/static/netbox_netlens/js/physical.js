@@ -184,10 +184,7 @@
         NL.cards.open(data.cards[d.card] || null);
       });
       svg.on('click', function () {
-        var instance = bootstrap.Offcanvas.getInstance(document.getElementById('netlens-card'));
-        if (instance) {
-          instance.hide();
-        }
+        NL.closeCard();
       });
 
       NL.fitButton = function () {

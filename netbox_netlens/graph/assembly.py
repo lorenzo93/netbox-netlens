@@ -200,12 +200,12 @@ def _cards(data, nodes, findings):
             if dev is None:
                 continue
             ifaces = [i for i in data.interfaces if getattr(i, 'device_id', None) == dev.pk]
-            warnings = [f['message'] for f in findings if f'device:{dev.pk}' in f['objects']]
+            warnings = [f for f in findings if f'device:{dev.pk}' in f['objects']]
             cards[node['id']] = _device_card(dev, ifaces, warnings)
         elif node['kind'] == 'vm':
             vm = next((v for v in data.vms if f'vm:{v.pk}' == node['id']), None)
             if vm is not None:
-                warnings = [f['message'] for f in findings if f'vm:{vm.pk}' in f['objects']]
+                warnings = [f for f in findings if f'vm:{vm.pk}' in f['objects']]
                 cards[node['id']] = _vm_card(vm, warnings)
     return cards
 

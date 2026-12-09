@@ -39,7 +39,7 @@
       });
 
     var barWidth = Math.max(800, (data.nodes || []).length * COL_W);
-    barSel.append('rect')
+    var barRect = barSel.append('rect')
       .attr('x', 0)
       .attr('y', -BAR_H / 2)
       .attr('width', barWidth)
@@ -49,6 +49,21 @@
       .attr('fill-opacity', function (d) { return d.dashed ? 0.3 : 1; })
       .attr('stroke', function (d) { return d.dashed ? d.color : 'none'; })
       .attr('stroke-dasharray', function (d) { return d.dashed ? '4 3' : null; });
+
+    // Bar warnings (§8.3): warning triangle + count at the left end of the bar.
+    var warned = barSel.filter(function (d) { return (d.warnings || []).length; });
+    warned.append('path')
+      .attr('d', 'M 0,-8 L 12,-8 L 6,-18 Z')
+      .attr('fill', 'var(--nl-warn)')
+      .append('title')
+      .text(function (d) {
+        return (d.warnings || []).map(function (w) { return NL.CHECK_LABELS[w] || w; }).join(', ');
+      });
+    warned.append('text')
+      .attr('x', 16)
+      .attr('y', -6)
+      .attr('class', 'nl-bar-warn-count')
+      .text(function (d) { return (d.warnings || []).length; });
 
     barSel.append('text')
       .attr('x', barWidth + 10)
@@ -146,10 +161,7 @@
       NL.cards.open(data.cards[d.card] || null);
     });
     svg.on('click', function () {
-      var instance = bootstrap.Offcanvas.getInstance(document.getElementById('netlens-card'));
-      if (instance) {
-        instance.hide();
-      }
+      NL.closeCard();
     });
 
     NL.fitButton = function () {

@@ -157,13 +157,25 @@
   }
 
   function findingsCard(data) {
+    var body = NL.el('div', {});
+    (data.findings || []).forEach(function (finding) {
+      var row = NL.el('div', {class: 'alert alert-warning py-1 mb-1'});
+      row.appendChild(NL.el('strong', {
+        class: 'me-1',
+        text: NL.CHECK_LABELS[finding.check] || finding.check
+      }));
+      row.appendChild(document.createTextNode(finding.message));
+      row.appendChild(NL.el('div', {class: 'small text-muted', text: (finding.objects || []).join(', ')}));
+      body.appendChild(row);
+    });
     return {
       title: NL.CONFIG.strings.findings,
       subtitle: '',
       url: null,
       fields: [],
       sections: [],
-      warnings: (data.findings || []).map(function (f) { return f.message; })
+      warnings: [],
+      custom: body
     };
   }
 
