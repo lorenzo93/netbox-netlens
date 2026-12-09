@@ -15,8 +15,6 @@ def canonical_query(query_dict):
     """Sorted urlencode of all params except count_only, for the cache key."""
     items = []
     for key in sorted(query_dict.keys()):
-        if key == 'count_only':
-            continue
         for value in sorted(query_dict.getlist(key)):
             items.append((key, value))
     return urlencode(items)
@@ -37,7 +35,7 @@ def build_graph(request_user, query_dict):
     view = query_dict.get('view', 'physical')
     if view not in ('physical', 'logical'):
         view = 'physical'
-    count_only = query_dict.get('count_only', '').lower() in ('1', 'true', 'yes', 'on')
+    count_only = str(query_dict.get('count_only', '')).lower() in ('1', 'true', 'yes', 'on')
 
     options = resolve(request_user, query_dict)
 

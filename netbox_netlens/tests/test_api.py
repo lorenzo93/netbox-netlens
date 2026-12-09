@@ -92,3 +92,11 @@ class GraphApiContractTest(TestCase):
         resp = self.get_graph({})
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json(), {'empty': True})
+
+    def test_count_only_false_returns_full_graph(self):
+        # The front end probes with count_only=0; that must not be read as truthy.
+        resp = self.get_graph({'site': 'rome-dc', 'count_only': '0'})
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertIn('nodes', body)
+        self.assertGreater(len(body['nodes']), 0)

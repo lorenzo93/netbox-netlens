@@ -1,0 +1,22 @@
+Vendored libraries (see IMPLEMENTATION.md §9.1 for exact versions):
+
+d3 7.9.0 — ISC License
+Copyright 2010-2023 Mike Bostock
+Source: https://github.com/d3/d3 (package dist/d3.min.js)
+
+elkjs 0.9.3 — Eclipse Public License 2.0 (EPL-2.0)
+Copyright (c) 2017-2021 EclipseSource Foundation and others
+Source: https://github.com/kaktusjas/elkjs (package lib/elk.bundled.js)
+
+jspdf 2.5.2 — MIT License
+Copyright (c) 2010-2021 James Hall, https://github.com/MrRio/jsPDF
+Copyright (c) 2015-2021 yWorks GmbH, https://www.yworks.com/
+Source: https://github.com/parallax/jspdf (package dist/jspdf.umd.min.js)
+
+svg2pdf.js 2.2.4 — MIT License
+Copyright (c) 2021 yWorks GmbH, https://www.yworks.com/
+Source: https://github.com/yWorks/svg2pdf.js (package dist/svg2pdf.umd.min.js)
+
+@mdi/js 7.4.47 — Apache License 2.0 (icons copied as path strings into icons.js)
+Copyright (c) 2014-2024 MaterialDesignIcons / Pictogrammers
+Source: https://github.com/Templarian/MaterialDesign-JS (package mdi.js)

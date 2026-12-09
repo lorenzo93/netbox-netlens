@@ -1,0 +1,52 @@
+:root {
+  --nl-bg: transparent;
+  --nl-text: #1f2937;
+  --nl-muted: #9ca3af;
+  --nl-line: #94a3b8;
+  --nl-planned: #f59e0b;
+  --nl-warn: #f59e0b;
+  --nl-dim-opacity: 0.15;
+}
+
+[data-bs-theme="dark"] {
+  --nl-text: #e5e7eb;
+  --nl-muted: #6b7280;
+  --nl-line: #64748b;
+}
+
+#netlens-canvas svg {
+  background: var(--nl-bg);
+}
+
+.nl-node-label {
+  font-size: 12px;
+  fill: var(--nl-text);
+}
+
+.nl-line-label {
+  font-size: 10px;
+  fill: var(--nl-muted);
+}
+
+.nl-bar-label {
+  font-size: 12px;
+  fill: var(--nl-text);
+}
+
+.node {
+  cursor: pointer;
+}
+
+.nl-line {
+  cursor: pointer;
+}
+
+@keyframes nl-pulse {
+  0% { opacity: 1; }
+  50% { opacity: 0.4; }
+  100% { opacity: 1; }
+}
+
+.nl-highlight {
+  animation: nl-pulse 0.6s ease-in-out 2;
+}

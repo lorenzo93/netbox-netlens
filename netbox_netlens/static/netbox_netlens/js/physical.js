@@ -1,0 +1,271 @@
+(function (NL) {
+  'use strict';
+
+  var NODE_W = 44;
+  var NODE_H = 60;
+
+  function partitionOf(node) {
+    if (node.kind === 'patchpanel') {
+      return 3;
+    }
+    if (node.tier === 3) {
+      return 4;
+    }
+    return node.tier;
+  }
+
+  function render(container, data, state) {
+    container.textContent = '';
+    var svg = d3.select(container).append('svg')
+      .attr('width', '100%')
+      .attr('height', '100%')
+      .attr('viewBox', '0 0 1200 800')
+      .attr('preserveAspectRatio', 'xMidYMid meet')
+      .style('display', 'block');
+
+    var g = svg.append('g').attr('class', 'zoom-layer');
+    svg.call(d3.zoom()
+      .scaleExtent([0.1, 4])
+      .on('zoom', function (event) {
+        g.attr('transform', event.transform);
+      }));
+
+    var nodes = visibleNodes(data, state);
+    var lines = visibleLines(data, state);
+
+    // --- ELK layout ---------------------------------------------------------
+    var layout = {
+      id: 'root',
+      layoutOptions: {
+        'elk.algorithm': 'layered',
+        'elk.direction': 'DOWN',
+        'elk.partitioning.activate': 'true',
+        'elk.layered.spacing.nodeNodeBetweenLayers': '90',
+        'elk.spacing.nodeNode': '80',
+        'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
+        'elk.edgeRouting': 'POLYLINE'
+      },
+      children: nodes.map(function (n) {
+        return {
+          id: n.id,
+          width: NODE_W,
+          height: NODE_H,
+          layoutOptions: {'elk.partitioning.partition': String(partitionOf(n))}
+        };
+      }),
+      edges: lines.map(function (l) {
+        return {id: l.id, sources: [l.source], targets: [l.target]};
+      })
+    };
+
+    var elk = new ELK();
+    elk.layout(layout).then(function (result) {
+      var positions = {};
+      (result.children || []).forEach(function (child) {
+        positions[child.id] = [child.x + child.width / 2, child.y + child.height / 2];
+      });
+
+      // Saved positions override ELK positions.
+      if (data.positions) {
+        Object.keys(data.positions).forEach(function (id) {
+          if (positions[id] && Array.isArray(data.positions[id])) {
+            positions[id] = [data.positions[id][0], data.positions[id][1]];
+          }
+        });
+      }
+
+      var nodeSel = g.selectAll('g.node')
+        .data(nodes, function (d) { return d.id; })
+        .join('g')
+        .attr('class', 'node')
+        .attr('transform', function (d) {
+          var p = positions[d.id] || [0, 0];
+          return 'translate(' + (p[0] - NODE_W / 2) + ',' + (p[1] - NODE_H / 2) + ')';
+        })
+        .style('opacity', function (d) {
+          return d.unconnected ? 0.5 : 1;
+        });
+
+      nodeSel.append('rect')
+        .attr('width', NODE_W)
+        .attr('height', NODE_W)
+        .attr('rx', 8)
+        .attr('fill', function (d) { return d.color; })
+        .attr('fill-opacity', 0.15)
+        .attr('stroke', function (d) { return d.color; })
+        .attr('stroke-width', 1.5)
+        .attr('stroke-dasharray', function (d) { return d.planned ? '4 3' : null; });
+
+      nodeSel.append('path')
+        .attr('d', function (d) { return NL.iconPath(d.icon); })
+        .attr('transform', 'translate(10,10) scale(1)')
+        .attr('fill', function (d) { return d.color; });
+
+      nodeSel.append('text')
+        .attr('x', NODE_W / 2)
+        .attr('y', NODE_W + 16)
+        .attr('text-anchor', 'middle')
+        .attr('class', 'nl-node-label')
+        .text(function (d) { return d.label; });
+
+      // Lines as straight segments between node centers.
+      var lineSel = g.selectAll('line.nl-line')
+        .data(lines, function (d) { return d.id; })
+        .join('line')
+        .attr('class', 'nl-line')
+        .attr('x1', function (d) { var p = positions[d.source]; return p ? p[0] : 0; })
+        .attr('y1', function (d) { var p = positions[d.source]; return p ? p[1] : 0; })
+        .attr('x2', function (d) { var p = positions[d.target]; return p ? p[0] : 0; })
+        .attr('y2', function (d) { var p = positions[d.target]; return p ? p[1] : 0; })
+        .attr('stroke', function (d) {
+          if (d.planned) {
+            return 'var(--nl-planned)';
+          }
+          return 'var(--nl-line)';
+        })
+        .attr('stroke-width', function (d) { return d.width || 1; })
+        .attr('stroke-dasharray', function (d) {
+          if (d.planned) {
+            return '6 4';
+          }
+          if (d.kind === 'circuit') {
+            return '8 4';
+          }
+          if (d.kind === 'wireless') {
+            return '2 4';
+          }
+          return null;
+        });
+
+      // Interface name labels along lines.
+      if (state.showIfNames) {
+        g.selectAll('text.nl-line-label')
+          .data(lines.filter(function (l) { return l.source_label; }), function (d) { return d.id; })
+          .join('text')
+          .attr('class', 'nl-line-label')
+          .attr('x', function (d) {
+            var a = positions[d.source], b = positions[d.target];
+            return a && b ? (a[0] + 0.25 * (b[0] - a[0])) : 0;
+          })
+          .attr('y', function (d) {
+            var a = positions[d.source], b = positions[d.target];
+            return a && b ? (a[1] + 0.25 * (b[1] - a[1])) : 0;
+          })
+          .attr('text-anchor', 'middle')
+          .text(function (d) { return d.source_label; });
+      }
+
+      // Drag nodes; on drag end optionally save positions.
+      nodeSel.call(d3.drag()
+        .on('drag', function (event, d) {
+          var p = positions[d.id];
+          p[0] += event.dx;
+          p[1] += event.dy;
+          d3.select(this).attr('transform',
+            'translate(' + (p[0] - NODE_W / 2) + ',' + (p[1] - NODE_H / 2) + ')');
+          lineSel.attr('x1', function (l) { var q = positions[l.source]; return q ? q[0] : 0; })
+            .attr('y1', function (l) { var q = positions[l.source]; return q ? q[1] : 0; })
+            .attr('x2', function (l) { var q = positions[l.target]; return q ? q[0] : 0; })
+            .attr('y2', function (l) { var q = positions[l.target]; return q ? q[1] : 0; });
+        })
+        .on('end', function () {
+          if (state.savePositions) {
+            NL.savePositionsDebounced(data.view, positions);
+          }
+        }));
+
+      // Click node -> card.
+      nodeSel.on('click', function (event, d) {
+        event.stopPropagation();
+        NL.cards.open(data.cards[d.card] || null);
+      });
+      lineSel.on('click', function (event, d) {
+        event.stopPropagation();
+        NL.cards.open(data.cards[d.card] || null);
+      });
+      svg.on('click', function () {
+        var instance = bootstrap.Offcanvas.getInstance(document.getElementById('netlens-card'));
+        if (instance) {
+          instance.hide();
+        }
+      });
+
+      NL.fitButton = function () {
+        fitTo(extent);
+      };
+      fitTo(extentOf(positions));
+    }).catch(function (err) {
+      container.textContent = NL.CONFIG.strings.error + ' ' + err;
+    });
+  }
+
+  // Fit the content extent to the SVG viewport by setting the viewBox.
+  function fitTo(extent) {
+    var svgEl = document.querySelector('#netlens-canvas svg');
+    if (!svgEl || !extent) {
+      return;
+    }
+    var pad = 60;
+    var w = Math.max(extent.w + pad * 2, 1);
+    var h = Math.max(extent.h + pad * 2, 1);
+    svgEl.setAttribute('viewBox', (extent.x - pad) + ' ' + (extent.y - pad) + ' ' + w + ' ' + h);
+  }
+
+  function extentOf(positions) {
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    Object.keys(positions).forEach(function (id) {
+      var p = positions[id];
+      if (p[0] - NODE_W / 2 < minX) { minX = p[0] - NODE_W / 2; }
+      if (p[1] - NODE_H / 2 < minY) { minY = p[1] - NODE_H / 2; }
+      if (p[0] + NODE_W / 2 > maxX) { maxX = p[0] + NODE_W / 2; }
+      if (p[1] + NODE_H / 2 > maxY) { maxY = p[1] + NODE_H / 2; }
+    });
+    if (minX === Infinity) {
+      return null;
+    }
+    return {x: minX, y: minY, w: maxX - minX, h: maxY - minY};
+  }
+
+  function visibleNodes(data, state) {
+    var collapsed = {};
+    (data.groups || []).forEach(function (group) {
+      if (!state.expandedGroups.has(group.id)) {
+        collapsed[group.id] = true;
+      }
+    });
+    var nodes = (data.nodes || []).filter(function (n) {
+      return !(n.group && collapsed[n.group]);
+    });
+    // One node per collapsed group, connected to its parent switch.
+    (data.groups || []).forEach(function (group) {
+      if (!collapsed[group.id]) {
+        return;
+      }
+      nodes.push({
+        id: group.id,
+        kind: 'group',
+        label: group.label,
+        icon: 'group',
+        tier: 3,
+        color: '#64748b',
+        planned: false,
+        unconnected: false,
+        vlans: [],
+        card: group.id
+      });
+    });
+    return nodes;
+  }
+
+  function visibleLines(data, state) {
+    var nodeIds = {};
+    visibleNodes(data, state).forEach(function (n) {
+      nodeIds[n.id] = true;
+    });
+    return (data.lines || []).filter(function (l) {
+      return nodeIds[l.source] && nodeIds[l.target];
+    });
+  }
+
+  NL.physical = {render: render};
+})(window.NetLens = window.NetLens || {});

@@ -1,8 +1,104 @@
 {% extends 'base/layout.html' %}
+{% load form_helpers %}
 {% load helpers %}
+{% load i18n %}
+{% load static %}
 
 {% block title %}NetLens{% endblock %}
 
 {% block content %}
-<div id="netlens-canvas" style="height: calc(100vh - 220px)"></div>
+<div class="row netlens-layout">
+  <div class="col-3 netlens-filters d-print-none">
+    <form method="get" action=".">
+      {% for field in filter_form.hidden_fields %}
+        {{ field }}
+      {% endfor %}
+      {% for fieldset in filter_form.fieldsets %}
+        {% render_fieldset filter_form fieldset %}
+      {% empty %}
+        {% for field in filter_form.visible_fields %}
+          {% render_field field %}
+        {% endfor %}
+      {% endfor %}
+      <div class="field-group mb-5">
+        <h2>{% trans "Display options" %}</h2>
+        {% for field in options_form.visible_fields %}
+          {% render_field field %}
+        {% endfor %}
+      </div>
+      <div class="sticky-actions sticky-actions-footer d-print-none">
+        <div class="btn-list">
+          <button type="submit" class="btn btn-primary">
+            <i class="mdi mdi-magnify" aria-hidden="true"></i> {% trans "Apply" %}
+          </button>
+          <button type="button" class="btn btn-outline-secondary" id="netlens-save-defaults">
+            {% trans "Save as my defaults" %}
+          </button>
+        </div>
+      </div>
+    </form>
+  </div>
+  <div class="col-9 netlens-main">
+    <div class="d-flex flex-wrap gap-2 mb-2" id="netlens-toolbar">
+      <div class="btn-group" role="group" aria-label="{% trans "View" %}">
+        <input type="radio" class="btn-check" name="view" id="netlens-view-physical" value="physical" checked>
+        <label class="btn btn-outline-secondary" for="netlens-view-physical">{% trans "Physical" %}</label>
+        <input type="radio" class="btn-check" name="view" id="netlens-view-logical" value="logical">
+        <label class="btn btn-outline-secondary" for="netlens-view-logical">{% trans "Logical" %}</label>
+      </div>
+      <span id="netlens-vlan-chips"></span>
+      <div class="form-check form-switch">
+        <input class="form-check-input" type="checkbox" id="netlens-if-names" checked>
+        <label class="form-check-label" for="netlens-if-names">{% trans "Interface names" %}</label>
+      </div>
+      <div class="form-check form-switch">
+        <input class="form-check-input" type="checkbox" id="netlens-ips">
+        <label class="form-check-label" for="netlens-ips">{% trans "IP addresses" %}</label>
+      </div>
+      <div class="form-check form-switch">
+        <input class="form-check-input" type="checkbox" id="netlens-save-positions">
+        <label class="form-check-label" for="netlens-save-positions">{% trans "Save positions" %}</label>
+      </div>
+      <button type="button" class="btn btn-outline-warning" id="netlens-findings" hidden>
+        <span class="badge text-bg-warning">!</span> {% trans "Findings" %}
+      </button>
+      <div class="dropdown">
+        <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+          {% trans "Export" %}
+        </button>
+        <ul class="dropdown-menu">
+          <li><a class="dropdown-item" href="#" id="netlens-export-svg">{% trans "SVG" %}</a></li>
+          <li><a class="dropdown-item" href="#" id="netlens-export-png">{% trans "PNG" %}</a></li>
+          <li><a class="dropdown-item" href="#" id="netlens-export-pdf">{% trans "PDF" %}</a></li>
+        </ul>
+      </div>
+      <button type="button" class="btn btn-outline-secondary" id="netlens-fit">{% trans "Fit" %}</button>
+    </div>
+    <div id="netlens-canvas" style="height: calc(100vh - 220px)"></div>
+  </div>
+</div>
+
+<div class="offcanvas offcanvas-end" tabindex="-1" id="netlens-card" aria-labelledby="netlens-card-label">
+  <div class="offcanvas-header">
+    <h5 class="offcanvas-title" id="netlens-card-label"></h5>
+    <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="{% trans "Close" %}"></button>
+  </div>
+  <div class="offcanvas-body" id="netlens-card-body"></div>
+</div>
+
+{{ config|json_script:"netlens-config" }}
+
+<link rel="stylesheet" href="{% static 'netbox_netlens/css/netlens.css' %}">
+<script src="{% static 'netbox_netlens/vendor/d3.min.js' %}"></script>
+<script src="{% static 'netbox_netlens/vendor/elk.bundled.js' %}"></script>
+<script src="{% static 'netbox_netlens/vendor/jspdf.umd.min.js' %}"></script>
+<script src="{% static 'netbox_netlens/vendor/svg2pdf.umd.min.js' %}"></script>
+<script src="{% static 'netbox_netlens/js/util.js' %}"></script>
+<script src="{% static 'netbox_netlens/js/icons.js' %}"></script>
+<script src="{% static 'netbox_netlens/js/api.js' %}"></script>
+<script src="{% static 'netbox_netlens/js/cards.js' %}"></script>
+<script src="{% static 'netbox_netlens/js/physical.js' %}"></script>
+<script src="{% static 'netbox_netlens/js/logical.js' %}"></script>
+<script src="{% static 'netbox_netlens/js/export.js' %}"></script>
+<script src="{% static 'netbox_netlens/js/app.js' %}"></script>
 {% endblock %}
