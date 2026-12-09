@@ -108,11 +108,15 @@ def build_sample_network():
         iface = Interface.objects.filter(device=dev, name='eth0').first()
         IPAddress.objects.create(address='10.0.20.200/24', assigned_object=iface, vrf=vrf)
 
-    # mgmt0 on every device with an IP in 192.168.255.0/24, no cable
+    # mgmt0 on every device with an IP in 192.168.255.0/24, no cable;
+    # the mgmt IP is also the device's primary_ip4 so the "IP addresses"
+    # toggle has something to show.
     all_devices = [core_1, fw_1, acc_1, acc_2, acc_3, pp_1, ap_1, lonely_1] + srv
     for idx, dev in enumerate(all_devices, start=1):
         mgmt = mkif('mgmt0', dev)
-        IPAddress.objects.create(address=f'192.168.255.{idx}/24', assigned_object=mgmt, vrf=vrf)
+        ip = IPAddress.objects.create(address=f'192.168.255.{idx}/24', assigned_object=mgmt, vrf=vrf)
+        dev.primary_ip4 = ip
+        dev.save()
 
     # acc-2 Gi1/0/1 (access 10, speed 1G, mtu 1500) <-> pp-1 front 1 ; pp-1 rear 1 <-> ap-1 eth0 (100M, mtu 9000)
     from dcim.models import FrontPort, PortMapping, RearPort

@@ -101,12 +101,26 @@
         .attr('transform', 'translate(10,10) scale(1)')
         .attr('fill', function (d) { return d.color; });
 
-      nodeSel.append('text')
+      var nodeText = nodeSel.append('text')
         .attr('x', NODE_W / 2)
         .attr('y', NODE_W + 16)
         .attr('text-anchor', 'middle')
         .attr('class', 'nl-node-label')
         .text(function (d) { return d.label; });
+
+      // IP addresses under the label when the toggle is on (§9.6).
+      if (state.showIps) {
+        nodeText.append('tspan')
+          .attr('x', NODE_W / 2)
+          .attr('dy', 14)
+          .attr('class', 'nl-node-sublabel')
+          .text(function (d) {
+            if (state.selectedVlan && d.ip_by_vlan && d.ip_by_vlan[state.selectedVlan]) {
+              return d.ip_by_vlan[state.selectedVlan];
+            }
+            return d.primary_ip || '';
+          });
+      }
 
       // Lines as straight segments between node centers.
       var lineSel = g.selectAll('line.nl-line')
@@ -174,9 +188,18 @@
           }
         }));
 
-      // Click node -> card.
+      // Click node -> card; group nodes toggle expansion instead.
       nodeSel.on('click', function (event, d) {
         event.stopPropagation();
+        if (d.kind === 'group') {
+          if (state.expandedGroups.has(d.id)) {
+            state.expandedGroups.delete(d.id);
+          } else {
+            state.expandedGroups.add(d.id);
+          }
+          NL.rerender();
+          return;
+        }
         NL.cards.open(data.cards[d.card] || null);
       });
       lineSel.on('click', function (event, d) {
@@ -188,7 +211,7 @@
       });
 
       NL.fitButton = function () {
-        fitTo(extent);
+        fitTo(extentOf(positions));
       };
       fitTo(extentOf(positions));
     }).catch(function (err) {

@@ -10,6 +10,12 @@
     expandedGroups: new Set()
   };
 
+  function csrfToken() {
+    // NetBox's base template sets window.CSRF_TOKEN (the csrftoken cookie is
+    // HttpOnly, so it is not readable from JS).
+    return window.CSRF_TOKEN || '';
+  }
+
   NL.savePositionsDebounced = NL.debounce(function (view, positions) {
     fetch('/api/plugins/netlens/layouts/' + view + '/', {
       method: 'PUT',
@@ -17,7 +23,7 @@
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
-        'X-CSRFToken': window.CSRF_TOKEN || ''
+        'X-CSRFToken': csrfToken()
       },
       body: JSON.stringify({positions: positions})
     }).catch(function () { /* ignore; positions stay local */ });
@@ -103,6 +109,18 @@
         NL.state.savePositions = savePos.checked;
       };
     }
+    var resetPos = document.getElementById('netlens-reset-positions');
+    if (resetPos) {
+      resetPos.onclick = function () {
+        fetch('/api/plugins/netlens/layouts/' + NL.state.view + '/', {
+          method: 'DELETE',
+          credentials: 'same-origin',
+          headers: {'X-CSRFToken': csrfToken()}
+        }).then(function () {
+          load();
+        }).catch(function () { /* ignore */ });
+      };
+    }
 
     var fit = document.getElementById('netlens-fit');
     if (fit) {
@@ -139,8 +157,10 @@
     if (saveDefaults) {
       saveDefaults.onclick = function () {
         var options = {};
-        document.querySelectorAll('#netlens-toolbar input[type="checkbox"]').forEach(function (box) {
-          options[box.id.replace('netlens-', '')] = box.checked;
+        document.querySelectorAll('#netlens-filter-form input[type="checkbox"]').forEach(function (box) {
+          if (box.name) {
+            options[box.name] = box.checked;
+          }
         });
         fetch('/api/plugins/netlens/preferences/', {
           method: 'PUT',
@@ -148,7 +168,7 @@
           headers: {
             'Content-Type': 'application/json',
             'Accept': 'application/json',
-            'X-CSRFToken': window.CSRF_TOKEN || ''
+            'X-CSRFToken': csrfToken()
           },
           body: JSON.stringify({options: options})
         }).catch(function () { /* ignore */ });
@@ -180,6 +200,7 @@
   }
 
   var currentData = null;
+  NL.rerender = function () { render(); };
 
   function render() {
     if (!currentData) {

@@ -75,6 +75,8 @@ def build_physical(data):
             'group': None,
             'vlans': [],
             'ip_by_vlan': {},
+            'primary_ip': str(dev.primary_ip4.address) if dev.primary_ip4 else (
+                str(dev.primary_ip6.address) if dev.primary_ip6 else ''),
             'card': f'device:{dev.pk}',
         })
 
