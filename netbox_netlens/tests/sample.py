@@ -235,7 +235,30 @@ def build_campus_network():
     end(accs[5], 1, 'milan-ap-roof', 'access-point', 50,
         status=DeviceStatusChoices.STATUS_PLANNED, cable_status=LinkStatusChoices.STATUS_PLANNED)
     add_campus_addresses()
+    add_campus_dual_nic_host()
     return {'site': site}
+
+
+def add_campus_dual_nic_host():
+    """milan-nas-01: two NICs with an IP each (172.16.10.5, 172.16.20.5),
+    cabled to two access switches, and no VLAN anywhere: no mode on the
+    NICs or on the switch ports, no prefix holding the IPs, no primary IP.
+    Idempotent."""
+    site = Site.objects.filter(slug='milan-campus').first()
+    if site is None or Device.objects.filter(name='milan-nas-01').exists():
+        return
+    template = Device.objects.get(name='milan-srv-01')
+    role, _ = DeviceRole.objects.get_or_create(slug='storage', defaults={'name': 'Storage'})
+    nas = Device.objects.create(name='milan-nas-01', device_type=template.device_type, role=role,
+                                status=DeviceStatusChoices.STATUS_ACTIVE, site=site)
+    for n, (switch, address) in enumerate([('milan-bldg1-acc-02', '172.16.10.5/24'),
+                                           ('milan-bldg2-acc-03', '172.16.20.5/24')]):
+        nic = Interface.objects.create(device=nas, name=f'eth{n}', type='1000base-t')
+        port = Interface.objects.create(device=Device.objects.get(name=switch), name='Gi1/0/3',
+                                        type='1000base-t')
+        Cable.objects.create(a_terminations=[port], b_terminations=[nic],
+                             status=LinkStatusChoices.STATUS_CONNECTED)
+        IPAddress.objects.create(address=address, assigned_object=nic)
 
 
 def add_campus_addresses():

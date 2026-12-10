@@ -99,6 +99,33 @@ class CacheInvalidationTest(_GraphTestCase):
         self.assertEqual(cache.get('netlens:gen'), gen)
 
 
+class DualNicHostTest(_GraphTestCase):
+    """A device with an IP on each of two NICs and no VLAN configured."""
+
+    def setUp(self):
+        super().setUp()
+        build_campus_network()
+
+    def test_both_links_and_both_ips(self):
+        result = self.get_graph(site='milan-campus')
+        nas = next(n for n in result['nodes'] if n['label'] == 'milan-nas-01')
+        self.assertEqual(nas['primary_ip'], '')
+        self.assertEqual(nas['ip'], '172.16.10.5/24')   # eth0 before eth1
+        self.assertEqual(nas['ip_count'], 2)
+        self.assertEqual(nas['ip_by_vlan'], {})          # nothing ties them to a VLAN
+        self.assertEqual(nas['vlans'], [])
+        self.assertEqual(len(self.lines_between(result, 'milan-nas-01', 'milan-bldg1-acc-02')), 1)
+        self.assertEqual(len(self.lines_between(result, 'milan-nas-01', 'milan-bldg2-acc-03')), 1)
+        card = result['cards'][nas['card']]
+        ip_rows = next(sec['rows'] for sec in card['sections'] if sec['title'] == 'IP addresses')
+        self.assertEqual([(r[0], r[1]['text']) for r in ip_rows],
+                         [('eth0', '172.16.10.5/24'), ('eth1', '172.16.20.5/24')])
+        nas_lines = [l for l in result['lines'] if nas['id'] in (l['source'], l['target'])]
+        for line in nas_lines:
+            self.assertEqual(line['vlans'], [])
+            self.assertNotIn('vlan_mismatch', line['warnings'])
+
+
 class ScopeTest(_GraphTestCase):
     def labels(self, result):
         return {n['label'] for n in result['nodes']}
