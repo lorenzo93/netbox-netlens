@@ -38,3 +38,5 @@ class Data:
     power_panels: list = field(default_factory=list)
     fhrp_assignments: list = field(default_factory=list)
     ip_ranges: list = field(default_factory=list)
+    # interface pk -> far-end interface objects of its complete cable path
+    endpoints: dict = field(default_factory=dict)

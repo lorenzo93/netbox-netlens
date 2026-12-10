@@ -39,14 +39,39 @@ def build_graph(request_user, query_dict):
 
     options = resolve(request_user, query_dict)
 
+    if count_only:
+        # The pre-flight size check only needs the number of devices in scope:
+        # count them instead of building (and loading) the whole graph.
+        from netbox_netlens.graph.scope import scope_devices
+        return {
+            'device_count': scope_devices(request_user, query_dict, options).count(),
+            'warn_threshold': get_setting('warn_threshold'),
+        }
+
     key = f"netlens:{_gen()}:{request_user.pk}:{hashlib.sha1(canonical_query(query_dict).encode()).hexdigest()}"
     try:
         cached = cache.get(key)
     except Exception:
         cached = None
-    if cached is not None:
-        return cached
+    if cached is None:
+        cached = _build(request_user, query_dict, view, options)
+        try:
+            cache.set(key, cached, 300)
+        except Exception:
+            pass
+    # Saved positions and the save toggle change without touching the graph
+    # data, so they are never cached with it: a reset or a fresh save must
+    # show up on the very next load.
+    result = dict(cached)
+    result['positions'] = _saved_positions(request_user, view)
+    result['settings'] = {
+        'warn_threshold': get_setting('warn_threshold'),
+        'save_positions': _save_positions(request_user),
+    }
+    return result
 
+
+def _build(request_user, query_dict, view, options):
     data = load(request_user, query_dict, view=view, options=options)
     if view == 'logical':
         from netbox_netlens.graph.logical import build_logical
@@ -55,22 +80,6 @@ def build_graph(request_user, query_dict):
         from netbox_netlens.graph.physical import build_physical
         result = build_physical(data)
 
-    if count_only:
-        result = {
-            'device_count': len(data.devices),
-            'warn_threshold': get_setting('warn_threshold'),
-        }
-    else:
-        result['positions'] = _saved_positions(request_user, view)
-        result['settings'] = {
-            'warn_threshold': get_setting('warn_threshold'),
-            'save_positions': _save_positions(request_user),
-        }
-
-    try:
-        cache.set(key, result, 300)
-    except Exception:
-        pass
     return result
 
 

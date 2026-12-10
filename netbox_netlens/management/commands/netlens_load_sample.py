@@ -1,12 +1,18 @@
-"""Load the sample network into the dev database (idempotent: skips if `core-1` exists)."""
+"""Load the sample networks into the dev database (idempotent)."""
 from django.core.management.base import BaseCommand
 
-from netbox_netlens.tests.sample import build_sample_network
+from netbox_netlens.tests.sample import build_campus_network, build_sample_network
 
 
 class Command(BaseCommand):
-    help = 'Load the NetLens sample network (Rome DC) into the database.'
+    help = 'Load the NetLens sample networks (Rome DC, and Milan Campus with --campus).'
+
+    def add_arguments(self, parser):
+        parser.add_argument('--campus', action='store_true',
+                            help='Also load the larger Milan Campus network.')
 
     def handle(self, *args, **options):
         build_sample_network()
-        self.stdout.write(self.style.SUCCESS('Sample network loaded (or already present).'))
+        if options['campus']:
+            build_campus_network()
+        self.stdout.write(self.style.SUCCESS('Sample network(s) loaded (or already present).'))

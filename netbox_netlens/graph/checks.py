@@ -87,3 +87,54 @@ def duplicate_ips(ip_addresses):
         seen.setdefault(key, []).append(ip)
     return [(key[0], key[1], objs) for key, objs in seen.items()
             if len({o.assigned_object_id for o in objs}) > 1]
+
+def _end_name(iface):
+    dev = getattr(iface, 'device', None) or getattr(iface, 'virtual_machine', None)
+    return f'{dev.name} {iface.name}' if dev is not None else str(iface)
+
+
+def cable_check_messages(a, b, checks, speeds=None):
+    """Plain-language explanation of each cable check id that fired on a<->b.
+
+    Returns {check_id: message}. Used by the link cards and the findings list so
+    the user sees *what* differs (VLAN 30 only on one side, 1G vs 100M, ...)
+    instead of just the check name.
+    """
+    from django.utils.translation import gettext as _
+    from netbox_netlens.graph.cards import fmt_speed, side_vlans
+
+    an, bn = _end_name(a), _end_name(b)
+    out = {}
+    if 'vlan_mismatch' in checks:
+        _ma, va, _na = side_vlans(a)
+        _mb, vb, _nb = side_vlans(b)
+        if va == 'all' or vb == 'all':
+            out['vlan_mismatch'] = _('%(x)s allows all VLANs, %(y)s does not.') % {
+                'x': an if va == 'all' else bn, 'y': bn if va == 'all' else an}
+        else:
+            only_a = sorted(set(va) - set(vb))
+            only_b = sorted(set(vb) - set(va))
+            parts = []
+            if only_a:
+                parts.append(_('VLAN %(vids)s only on %(end)s') % {
+                    'vids': ', '.join(map(str, only_a)), 'end': an})
+            if only_b:
+                parts.append(_('VLAN %(vids)s only on %(end)s') % {
+                    'vids': ', '.join(map(str, only_b)), 'end': bn})
+            out['vlan_mismatch'] = '; '.join(parts) + '.' if parts else _('VLAN sets differ.')
+    if 'native_vlan_mismatch' in checks:
+        _ma, _va, na = side_vlans(a)
+        _mb, _vb, nb = side_vlans(b)
+        out['native_vlan_mismatch'] = _('Native VLAN %(x)s on %(a)s vs %(y)s on %(b)s.') % {
+            'x': na if na is not None else _('none'), 'a': an,
+            'y': nb if nb is not None else _('none'), 'b': bn}
+    if 'speed_mismatch' in checks and speeds:
+        out['speed_mismatch'] = _('%(x)s on %(a)s vs %(y)s on %(b)s.') % {
+            'x': fmt_speed(speeds[0]), 'a': an, 'y': fmt_speed(speeds[1]), 'b': bn}
+    if 'mtu_mismatch' in checks:
+        out['mtu_mismatch'] = _('MTU %(x)s on %(a)s vs %(y)s on %(b)s.') % {
+            'x': a.mtu, 'a': an, 'y': b.mtu, 'b': bn}
+    if 'disabled_interface' in checks:
+        off = [n for n, i in ((an, a), (bn, b)) if not i.enabled]
+        out['disabled_interface'] = _('%(ends)s is disabled.') % {'ends': ' / '.join(off)}
+    return out

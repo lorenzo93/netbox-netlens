@@ -54,9 +54,12 @@ def _with_neighbors(user, qs):
     device_ids = list(qs.values_list('id', flat=True)[:500])
     if not device_ids:
         return qs
+    # Cables on the scoped devices' interfaces (termination ids are interface
+    # ids, not device ids).
     cable_ids = list(
         CableTermination.objects.filter(
-            termination_type=iface_ct, termination_id__in=device_ids,
+            termination_type=iface_ct,
+            termination_id__in=Interface.objects.filter(device_id__in=device_ids).values('id'),
         ).values_list('cable_id', flat=True)[:5000]
     )
     if not cable_ids:
@@ -65,7 +68,7 @@ def _with_neighbors(user, qs):
         CableTermination.objects.filter(
             cable_id__in=cable_ids,
             termination_type=iface_ct,
-        ).exclude(termination_id__in=device_ids).values_list('termination_id', flat=True)
+        ).values_list('termination_id', flat=True)
     )
     if not neighbor_iface_ids:
         return qs

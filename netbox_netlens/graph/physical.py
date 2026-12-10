@@ -4,7 +4,7 @@ from collections import defaultdict
 from django.utils.translation import gettext as _
 
 from netbox_netlens.graph import TIER_COLORS
-from netbox_netlens.graph.checks import cable_checks
+from netbox_netlens.graph.checks import cable_check_messages, cable_checks
 from netbox_netlens.graph.colors import vlan_color
 from netbox_netlens.graph.grouping import group_end_devices
 from netbox_netlens.graph.options import icon_for, is_switch, tier_for
@@ -99,16 +99,15 @@ def build_physical(data):
             device_vlan_ids[iface.device_id].add(v.pk)
 
     # --- lines from complete cable paths -----------------------------------------
-    cable_by_id = {c.pk: c for c in data.cables}
+    # line_meta keeps the interface objects behind each line so the link cards
+    # and the check messages can describe both ends (never serialized).
     seen_line_ids = set()
-    path_cables = defaultdict(set)  # line_id -> set of cable ids, for the card
+    line_meta = {}
     for iface in data.interfaces:
-        path = iface.path
-        if path is None or not path.is_complete:
-            continue
-        endpoints = iface.connected_endpoints
+        endpoints = data.endpoints.get(iface.pk)
         if not endpoints:
             continue
+        path = iface.path
         for end in endpoints:
             end_dev_id = getattr(getattr(end, 'device', None), 'pk', None)
             if end_dev_id is None or end_dev_id not in device_by_id:
@@ -120,19 +119,20 @@ def build_physical(data):
             if line_id in seen_line_ids:
                 continue
             seen_line_ids.add(line_id)
-            path_cables[line_id] = set(cable_ids)
-            carried_pks = carried(iface, end, device_vlan_ids.get(iface.device_id, set()),
-                                  device_vlan_ids.get(end_dev_id, set()))
-            spd_a, spd_b = parse_speed(iface), parse_speed(end)
-            checks = cable_checks(iface, end, speeds=(spd_a, spd_b))
+            carried_pks = carried(a, b, device_vlan_ids.get(a.device_id, set()),
+                                  device_vlan_ids.get(b.device_id, set()))
+            spd_a, spd_b = parse_speed(a), parse_speed(b)
+            checks = cable_checks(a, b, speeds=(spd_a, spd_b))
             planned = _any_cable_planned(cable_ids, cables=data.cables)
             lines.append({
                 'id': line_id,
                 'kind': 'cable',
                 'source': f'device:{a.device_id}',
                 'target': f'device:{b.device_id}',
+                # Each label belongs to its own end (a is the source, b the
+                # target); `end` may be either of them after _ordered().
                 'source_label': a.name,
-                'target_label': end.name if hasattr(end, 'name') else str(end),
+                'target_label': b.name,
                 'label': None,
                 'speed_kbps': _line_speed(spd_a, spd_b),
                 'width': width_for(_line_speed(spd_a, spd_b)),
@@ -141,18 +141,28 @@ def build_physical(data):
                 'warnings': checks,
                 'card': line_id,
             })
+            line_meta[line_id] = {
+                'a': a, 'b': b, 'cables': cable_ids, 'members': None,
+                'messages': cable_check_messages(a, b, checks, speeds=(spd_a, spd_b)),
+            }
 
     # --- LAG collapse --------------------------------------------------------------
-    _collapse_lags(data, lines)
+    _collapse_lags(data, lines, line_meta)
 
     # --- VMs ------------------------------------------------------------------------
     _add_vms(data, nodes, lines)
 
     # --- unconnected -------------------------------------------------------------------
+    # "Unconnected" means no cable at all (same rule as the unconnected_device
+    # finding), not "no line drawn": a search for one device must still draw
+    # it even though its peers are out of scope.
     connected = set()
     for line in lines:
         connected.add(line['source'])
         connected.add(line['target'])
+    for iface in data.interfaces:
+        if getattr(iface, 'device_id', None) and data.endpoints.get(iface.pk):
+            connected.add(f'device:{iface.device_id}')
     for node in nodes:
         node['unconnected'] = node['id'] not in connected
     if not options.get('show_unconnected'):
@@ -175,9 +185,31 @@ def build_physical(data):
     # Physical view, so they must exist here too: one per VLAN any node carries.
     vlans_out = _chip_list(data, node_vlan_pks)
 
+    extra_cards = _link_cards(data, lines, line_meta, vlans_out)
+    nodes_by_id = {n['id']: n for n in nodes}
+    from netbox_netlens.graph.cards import group_card
+    for group in groups:
+        extra_cards[group['id']] = group_card(group, nodes_by_id)
+    messages = {lid: meta.get('messages') or {} for lid, meta in line_meta.items()}
     result = _finalize(data, nodes, lines, bars=[], memberships=[], vlans=vlans_out,
-                       frames=frames, groups=groups)
+                       frames=frames, groups=groups, extra_cards=extra_cards,
+                       line_messages=messages)
     return result
+
+
+def _link_cards(data, lines, line_meta, vlans_out):
+    from netbox_netlens.graph.cards import link_card
+    cable_by_id = {c.pk: c for c in data.cables}
+    cards = {}
+    for line in lines:
+        meta = line_meta.get(line['id'])
+        if meta is None:
+            continue
+        cards[line['card']] = link_card(
+            line, meta['a'], meta['b'],
+            cables=[cable_by_id[c] for c in meta['cables'] if c in cable_by_id],
+            members=meta.get('members'), messages=meta.get('messages'))
+    return cards
 
 
 def _any_cable_planned(cable_ids, cables=None):
@@ -193,61 +225,74 @@ def _any_cable_planned(cable_ids, cables=None):
     ).exists()
 
 
-def _collapse_lags(data, lines):
-    """Replace per-member LAG lines with one line per LAG pair (§8.1 step 4)."""
-    lag_pairs = defaultdict(list)
+def _collapse_lags(data, lines, line_meta=None):
+    """Replace per-member LAG lines with one line per LAG pair (§8.1 step 4).
+
+    Lines are grouped by the pair of LAG interfaces their two ends belong to,
+    so plain (non-LAG) parallel cables between the same two devices are kept
+    as separate lines instead of being swallowed by the LAG.
+    """
+    line_meta = line_meta if line_meta is not None else {}
+    by_pair = defaultdict(list)
     for line in lines:
         if line['kind'] != 'cable':
             continue
-        src = line['source'].split(':')
-        tgt = line['target'].split(':')
-        if len(src) != 2 or len(tgt) != 2 or src[0] != 'device' or tgt[0] != 'device':
+        meta = line_meta.get(line['id'])
+        if meta is not None:
+            a, b = meta['a'], meta['b']
+        else:
+            a = _iface_by_name(data, line['source'], line['source_label'])
+            b = _iface_by_name(data, line['target'], line['target_label'])
+        if a is None or b is None or not a.lag_id or not b.lag_id:
             continue
-        lag_pairs[(src[1], tgt[1])].append(line)
+        by_pair[(a.lag_id, b.lag_id)].append((line, a, b))
 
-    device_vlan_ids = defaultdict(set)
-    for iface in data.interfaces:
-        if not getattr(iface, 'device_id', None):
-            continue
-        if iface.untagged_vlan_id:
-            device_vlan_ids[iface.device_id].add(iface.untagged_vlan_id)
-        for v in iface.tagged_vlans.all():
-            device_vlan_ids[iface.device_id].add(v.pk)
-
-    for (src_id, tgt_id), group in lag_pairs.items():
+    iface_by_pk = {i.pk: i for i in data.interfaces}
+    for (lag_a_id, lag_b_id), group in by_pair.items():
         if len(group) < 2:
             continue
-        first = group[0]
-        src_if = _iface_by_name(data, first['source'], first['source_label'])
-        tgt_if = _iface_by_name(data, first['target'], first['target_label'])
-        if src_if is None or tgt_if is None:
-            continue
-        if src_if.lag_id is None or tgt_if.lag_id is None:
-            continue
-        line_id = f"lag:{min(src_if.lag_id, tgt_if.lag_id)}:{max(src_if.lag_id, tgt_if.lag_id)}"
+        line_id = f"lag:{min(lag_a_id, lag_b_id)}:{max(lag_a_id, lag_b_id)}"
         if any(l['id'] == line_id for l in lines):
             continue
-        lag_a = next((i for i in data.interfaces if i.pk == src_if.lag_id), None)
-        lag_b = next((i for i in data.interfaces if i.pk == tgt_if.lag_id), None)
-        spd = _line_speed(parse_speed(lag_a) if lag_a else None,
-                          parse_speed(lag_b) if lag_b else None)
-        member_ids = {l['id'] for l in group}
+        first, src_if, tgt_if = group[0]
+        lag_a = iface_by_pk.get(lag_a_id) or src_if.lag
+        lag_b = iface_by_pk.get(lag_b_id) or tgt_if.lag
+        member_speeds = [parse_speed(i) for _l, i, _j in group]
+        spd = sum(s for s in member_speeds if s) or None
+        member_ids = {l['id'] for l, _a, _b in group}
         lines[:] = [l for l in lines if l['id'] not in member_ids]
+        warnings = sorted({w for l, _a, _b in group for w in l['warnings']})
+        # VLAN checks describe the LAG interfaces themselves; per-member
+        # checks (speed, MTU, disabled) keep the member's own message.
+        messages = {}
+        if lag_a is not None and lag_b is not None:
+            messages.update(cable_check_messages(
+                lag_a, lag_b, [w for w in warnings if w in ('vlan_mismatch', 'native_vlan_mismatch')]))
+        for l, _a, _b in group:
+            for check, msg in (line_meta.get(l['id'], {}).get('messages') or {}).items():
+                messages.setdefault(check, msg)
         lines.append({
             'id': line_id,
             'kind': 'lag',
             'source': first['source'],
             'target': first['target'],
-            'source_label': src_if.lag.name if src_if.lag else src_if.name,
-            'target_label': tgt_if.lag.name if tgt_if.lag else tgt_if.name,
-            'label': src_if.lag.name if src_if.lag else None,
+            'source_label': lag_a.name if lag_a else src_if.name,
+            'target_label': lag_b.name if lag_b else tgt_if.name,
+            'label': lag_a.name if lag_a else None,
             'speed_kbps': spd,
-            'width': lag_width([parse_speed(i) for i in (lag_a, lag_b) if i is not None]),
-            'planned': any(l['planned'] for l in group),
-            'vlans': sorted({v for l in group for v in l['vlans']}),
-            'warnings': sorted({w for l in group for w in l['warnings']}),
+            'width': lag_width(member_speeds),
+            'planned': any(l['planned'] for l, _a, _b in group),
+            'vlans': sorted({v for l, _a, _b in group for v in l['vlans']}),
+            'warnings': warnings,
             'card': line_id,
+            'members': len(group),
         })
+        line_meta[line_id] = {
+            'a': lag_a or src_if, 'b': lag_b or tgt_if,
+            'cables': sorted({c for l, _a, _b in group for c in line_meta.get(l['id'], {}).get('cables', [])}),
+            'members': [f'{a.name}↔{b.name}' for _l, a, b in group],
+            'messages': messages,
+        }
 
 
 def _iface_by_name(data, node_id, name):

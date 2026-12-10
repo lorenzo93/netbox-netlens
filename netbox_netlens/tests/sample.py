@@ -144,3 +144,94 @@ def build_sample_network():
     return {
         'site': site, 'devices': all_devices, 'vlans': vlans, 'prefixes': prefixes,
     }
+
+def build_campus_network():
+    """A larger campus network (site `milan-campus`) to exercise the layout:
+    dual-homed core/distribution/access tiers, a core LAG, two parallel
+    non-LAG cables, long device names, a planned AP, VLAN mismatches and a
+    12-server group. Idempotent: does nothing if `milan-core-a` exists."""
+    if Device.objects.filter(name='milan-core-a').exists():
+        return
+    mfr, _ = Manufacturer.objects.get_or_create(name='Campus Mfr', defaults={'slug': 'campus-mfr'})
+    dt, _ = DeviceType.objects.get_or_create(manufacturer=mfr, model='Campus 1', defaults={'slug': 'campus-1'})
+    roles = {}
+    for slug, name in [
+        ('core-switch', 'Core switch'), ('distribution-switch', 'Distribution switch'),
+        ('access-switch', 'Access switch'), ('router', 'Router'), ('firewall', 'Firewall'),
+        ('server', 'server'), ('access-point', 'Access point'), ('camera', 'Camera'),
+        ('phone', 'Phone'), ('printer', 'Printer'),
+    ]:
+        roles[slug], _ = DeviceRole.objects.get_or_create(slug=slug, defaults={'name': name})
+    site = Site.objects.create(name='Milan Campus', slug='milan-campus')
+
+    def dev(name, role, status=DeviceStatusChoices.STATUS_ACTIVE):
+        return Device.objects.create(name=name, device_type=dt, role=roles[role], status=status, site=site)
+
+    vlans = {vid: VLAN.objects.create(vid=vid, name=name, site=site) for vid, name in [
+        (10, 'users'), (20, 'servers'), (30, 'voice'), (40, 'cameras'), (50, 'wifi'), (99, 'mgmt')]}
+    for vid in (10, 20, 30, 40, 50):
+        Prefix.objects.create(prefix=f'10.{vid}.0.0/24', vlan=vlans[vid], status=PrefixStatusChoices.STATUS_ACTIVE)
+
+    def iface(device, name, type_='10gbase-x-sfpp', mode=None, untagged=None, tagged=(), lag=None):
+        i = Interface.objects.create(device=device, name=name, type=type_, mode=mode,
+                                     untagged_vlan=vlans.get(untagged) if untagged else None, lag=lag)
+        if tagged:
+            i.tagged_vlans.set([vlans[v] for v in tagged])
+        return i
+
+    def cable(a, b, status=LinkStatusChoices.STATUS_CONNECTED):
+        Cable.objects.create(a_terminations=[a], b_terminations=[b], status=status)
+
+    trunk = (10, 20, 30, 40, 50, 99)
+    core_a, core_b = dev('milan-core-a', 'core-switch'), dev('milan-core-b', 'core-switch')
+    fw = dev('milan-fw-1', 'firewall')
+    rtr = dev('milan-edge-rtr', 'router')
+    dists = [dev(f'milan-dist-{n}', 'distribution-switch') for n in (1, 2)]
+    accs = [dev(f'milan-bldg{(n + 1) // 2}-acc-{n:02d}', 'access-switch') for n in range(1, 7)]
+
+    # core LAG: 2x100G
+    lag_a = iface(core_a, 'Po10', 'lag', 'tagged', tagged=trunk)
+    lag_b = iface(core_b, 'Po10', 'lag', 'tagged', tagged=trunk)
+    for n in (1, 2):
+        cable(iface(core_a, f'Hu1/0/{n}', '100gbase-x-qsfp28', lag=lag_a),
+              iface(core_b, f'Hu1/0/{n}', '100gbase-x-qsfp28', lag=lag_b))
+    # firewall dual-homed to the cores, router behind the firewall
+    for n, core in enumerate((core_a, core_b), start=1):
+        cable(iface(core, 'Te1/0/1', mode='tagged', tagged=trunk), iface(fw, f'eth{n}', mode='tagged', tagged=trunk))
+    cable(iface(fw, 'eth0', '1000base-t'), iface(rtr, 'Gi0/0', '1000base-t'))
+    # distribution dual-homed to both cores at 40G
+    for d_i, dist in enumerate(dists, start=1):
+        for c_i, core in enumerate((core_a, core_b), start=1):
+            cable(iface(core, f'Fo1/0/{d_i}', '40gbase-x-qsfpp', 'tagged', tagged=trunk),
+                  iface(dist, f'Fo1/0/{c_i}', '40gbase-x-qsfpp', 'tagged', tagged=trunk))
+    # two parallel (non-LAG) crosslinks between the distribution switches
+    for n in (47, 48):
+        cable(iface(dists[0], f'Te1/0/{n}', mode='tagged', tagged=trunk),
+              iface(dists[1], f'Te1/0/{n}', mode='tagged', tagged=trunk))
+    # access switches dual-homed to both distribution switches; acc-04's
+    # second uplink misses VLAN 40 on the access side -> vlan_mismatch
+    for a_i, acc in enumerate(accs, start=1):
+        for d_i, dist in enumerate(dists, start=1):
+            acc_vlans = (10, 20, 30, 50, 99) if (a_i == 4 and d_i == 2) else trunk
+            cable(iface(dist, f'Te1/0/{a_i}', mode='tagged', tagged=trunk),
+                  iface(acc, f'Te1/1/{d_i}', mode='tagged', tagged=acc_vlans))
+
+    # end devices
+    def end(acc, port, name, role, vid, status=DeviceStatusChoices.STATUS_ACTIVE, cable_status=None):
+        d = dev(name, role, status=status)
+        cable(iface(acc, f'Gi1/0/{port}', '1000base-t', 'access', untagged=vid),
+              iface(d, 'eth0', '1000base-t'),
+              status=cable_status or LinkStatusChoices.STATUS_CONNECTED)
+        return d
+
+    for n in range(1, 13):
+        end(accs[0], n, f'milan-srv-{n:02d}', 'server', 20)
+    end(accs[1], 1, 'milan-ap-lobby', 'access-point', 50)
+    end(accs[1], 2, 'milan-cam-entrance', 'camera', 40)
+    end(accs[2], 1, 'milan-phone-reception', 'phone', 30)
+    end(accs[2], 2, 'milan-printer-floor2', 'printer', 10)
+    end(accs[3], 1, 'milan-ap-floor3', 'access-point', 50)
+    end(accs[4], 1, 'milan-cam-parking', 'camera', 40)
+    end(accs[5], 1, 'milan-ap-roof', 'access-point', 50,
+        status=DeviceStatusChoices.STATUS_PLANNED, cable_status=LinkStatusChoices.STATUS_PLANNED)
+    return {'site': site}

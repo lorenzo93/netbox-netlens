@@ -22,17 +22,18 @@ def bool_param(query_dict, name, default=False):
 
 
 def load(user, query_dict, view='physical', options=None):
-    from .scope import scope_devices
+    from .scope import drop_end_devices, scope_devices
     options = options or {}
-    devices = list(scope_devices(user, query_dict, options))
-    device_ids = set(d.pk for d in devices)
+    scoped = scope_devices(user, query_dict, options)
 
     data = Data(user=user, view=view, options=options)
-    data.devices = list(
-        Device.objects.filter(id__in=device_ids)
-        .select_related('role', 'device_type__manufacturer', 'site', 'rack', 'location',
-                        'primary_ip4', 'primary_ip6', 'tenant')
+    data.devices = drop_end_devices(
+        Device.objects.filter(id__in=scoped.values('id'))
+        .select_related('role', 'device_type__manufacturer', 'site', 'rack', 'location', 'platform',
+                        'primary_ip4', 'primary_ip6', 'tenant'),
+        options,
     )
+    device_ids = set(d.pk for d in data.devices)
 
     # --- interfaces on physical devices -----------------------------------
     # `cable` and `_path` are FKs; select them so the builders never hit the
@@ -82,6 +83,11 @@ def load(user, query_dict, view='physical', options=None):
             iface._state.fields_cache['_path'] = cp
             iface._path = cp
 
+    # Far ends of every complete path, resolved onto the interface objects
+    # loaded above (with device/VLANs already fetched). `connected_endpoints`
+    # would refetch each far end bare and cost several queries per cable.
+    _resolve_endpoints(data, path_by_id, iface_ct)
+
     # --- VLANs -----------------------------------------------------------
     data.vlans = list(VLAN.objects.restrict(user, 'view').all())
 
@@ -127,3 +133,31 @@ def load(user, query_dict, view='physical', options=None):
     data.prefixes = sorted(prefix_by_id.values(), key=lambda p: p.pk)
 
     return data
+
+def _resolve_endpoints(data, path_by_id, iface_ct):
+    from dcim.utils import decompile_path_node
+    iface_by_pk = {i.pk: i for i in data.interfaces if getattr(i, 'device_id', None)}
+    wanted = {}
+    missing = set()
+    for iface in data.interfaces:
+        if not getattr(iface, 'device_id', None):
+            continue
+        cp = path_by_id.get(iface._path_id)
+        if cp is None or not cp.is_complete or not cp.path:
+            continue
+        ends = []
+        for node in cp.path[-1]:
+            ct_id, obj_id = decompile_path_node(node)
+            if ct_id != iface_ct.pk:
+                continue
+            ends.append(obj_id)
+            if obj_id not in iface_by_pk:
+                missing.add(obj_id)
+        wanted[iface.pk] = ends
+    if missing:
+        # Peers on devices outside the scope (shown in cards only): one query.
+        for peer in Interface.objects.filter(pk__in=missing).select_related('device'):
+            iface_by_pk[peer.pk] = peer
+    data.endpoints = {
+        pk: [iface_by_pk[e] for e in ends if e in iface_by_pk] for pk, ends in wanted.items()
+    }
