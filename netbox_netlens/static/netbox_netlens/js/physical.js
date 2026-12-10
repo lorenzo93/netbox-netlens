@@ -2,505 +2,1039 @@
   'use strict';
 
   // The single visualization (prototype "Physical" view): node boxes, cable
-  // links, interface pills, warning badges and VLAN-chip highlight/dim all on
-  // one canvas. Node boxes: rounded rect, label inside, icon beside the label.
-  // Tier 0/1 are wide (purple/teal), tier 2 medium, tier 3/end compact (gray).
-  var DIM_TIER = [
-    {w: 150, h: 48, icon: 24},
-    {w: 130, h: 48, icon: 24},
-    {w: 110, h: 40, icon: 20},
-    {w: 84, h: 40, icon: 20}
-  ];
+  // links, interface pills, warning badges and VLAN-chip highlight/dim on one
+  // canvas.
+  //
+  // Design (fixes "moved items jump back when the VLAN changes"):
+  //  * Layout and drawing are separate. ELK runs ONCE per dataset; the result
+  //    seeds `R.positions`, a store that survives every redraw. Dragging writes
+  //    into it (and into `R.manual`, the user-placed subset that can be saved).
+  //  * Every render() is a cheap synchronous redraw into the same <svg>, so the
+  //    zoom/pan transform and all positions are kept across chip clicks,
+  //    toggles and group expansion.
+  //  * Nodes that become visible later (expanding a group) are placed next to
+  //    where their group was instead of re-running ELK and reshuffling all.
 
-  function dimsOf(node) {
-    return DIM_TIER[node.tier] || DIM_TIER[3];
+  // Box geometry per tier: tier 0/1 wide (purple), 2 medium (teal), 3 compact.
+  var TIER = [
+    {minW: 140, h: 48, icon: 22, font: 14, weight: 600},
+    {minW: 130, h: 48, icon: 22, font: 14, weight: 600},
+    {minW: 110, h: 44, icon: 20, font: 13, weight: 500},
+    {minW: 84, h: 38, icon: 18, font: 12, weight: 500}
+  ];
+  var PAD_X = 12, ICON_GAP = 8, MAX_TEXT = 230, PARALLEL_GAP = 16;
+
+  function tierOf(node) {
+    return TIER[node.tier] || TIER[3];
   }
-  NL.dimsOf = dimsOf;
+
+  // --- text measurement -------------------------------------------------
+  // An off-screen SVG <text> measures exactly what the drawing will render
+  // (canvas measureText disagrees with SVG text by ~10% under NetBox's font
+  // settings) and keeps working while the drawing tab is hidden.
+  var measureEl = null, measureCache = {};
+  function textWidth(text, size, weight) {
+    text = String(text || '');
+    var key = size + '|' + (weight || 400) + '|' + text;
+    if (measureCache[key] !== undefined) {
+      return measureCache[key];
+    }
+    if (!measureEl || !document.body.contains(measureEl)) {
+      var ns = 'http://www.w3.org/2000/svg';
+      var svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('aria-hidden', 'true');
+      svg.setAttribute('class', 'nl-measure');
+      svg.style.cssText = 'position:absolute;left:-10000px;top:0;width:10px;height:10px;visibility:hidden;';
+      measureEl = document.createElementNS(ns, 'text');
+      svg.appendChild(measureEl);
+      document.body.appendChild(svg);
+    }
+    measureEl.style.fontSize = size + 'px';
+    measureEl.style.fontWeight = weight || 400;
+    measureEl.textContent = text;
+    var w = measureEl.getComputedTextLength();
+    measureCache[key] = w;
+    return w;
+  }
+  NL.clearMeasureCache = function () { measureCache = {}; };
+
+  function fitText(text, size, weight, max) {
+    text = String(text || '');
+    if (textWidth(text, size, weight) <= max) {
+      return text;
+    }
+    var lo = 0, hi = text.length;
+    while (lo < hi) {
+      var mid = Math.ceil((lo + hi) / 2);
+      if (textWidth(text.slice(0, mid) + '…', size, weight) <= max) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return text.slice(0, lo) + '…';
+  }
+
+  function ipOf(node, state) {
+    if (!state.showIps) {
+      return '';
+    }
+    if (state.selectedVlan && node.ip_by_vlan && node.ip_by_vlan[state.selectedVlan]) {
+      return node.ip_by_vlan[state.selectedVlan];
+    }
+    return node.primary_ip || '';
+  }
+
+  // Box size from the measured label (and IP line), never narrower than the
+  // tier minimum: labels must stay inside their box.
+  function sizeNode(node, state) {
+    var t = tierOf(node);
+    var label = fitText(node.label, t.font, t.weight, MAX_TEXT);
+    var ip = ipOf(node, state);
+    var textW = Math.max(textWidth(label, t.font, t.weight), ip ? textWidth(ip, 11, 400) : 0);
+    var extra = node.kind === 'group' ? 18 : 0;
+    return {
+      w: Math.ceil(Math.max(t.minW, PAD_X + t.icon + ICON_GAP + textW + PAD_X + extra)),
+      h: ip ? Math.max(t.h, 50) : t.h,
+      icon: t.icon, font: t.font, weight: t.weight,
+      label: label, ip: ip
+    };
+  }
+  NL.dimsOf = function (node) {
+    return sizeNode(node, NL.state || {});
+  };
 
   function partitionOf(node) {
     if (node.kind === 'patchpanel') {
       return 3;
     }
-    if (node.tier === 3) {
-      return 4;
-    }
-    return node.tier;
+    return node.tier === 3 ? 4 : node.tier;
   }
 
-  // "vlan:<pk>" -> VID number, or null. The chip state uses 'vlan:<vid>',
-  // line/node VLAN lists use 'vlan:<pk>'; the pk->vid map resolves both.
-  function pkToVid(data) {
-    var map = {};
-    (data.vlans || []).forEach(function (v) {
-      var pk = String(v.id || '').split(':')[1];
-      if (pk) {
-        map['vlan:' + pk] = v.vid;
+  // --- visible graph (collapsed groups become one node + one link) ----------
+  function visibleGraph(data, state) {
+    var collapsed = {};
+    (data.groups || []).forEach(function (g) {
+      if (!state.expandedGroups.has(g.id)) {
+        collapsed[g.id] = g;
       }
     });
-    return map;
+    var nodes = (data.nodes || []).filter(function (n) {
+      return !(n.group && collapsed[n.group]);
+    });
+    var byId = {};
+    (data.nodes || []).forEach(function (n) { byId[n.id] = n; });
+    var lines = (data.lines || []).slice();
+    Object.keys(collapsed).forEach(function (gid) {
+      var g = collapsed[gid];
+      var members = {};
+      g.members.forEach(function (m) { members[m] = true; });
+      var vlans = {}, planned = true, width = 1;
+      (data.lines || []).forEach(function (l) {
+        if (members[l.source] || members[l.target]) {
+          (l.vlans || []).forEach(function (v) { vlans[v] = true; });
+          planned = planned && !!l.planned;
+          width = Math.max(width, l.width || 1);
+        }
+      });
+      var nodeVlans = {};
+      g.members.forEach(function (m) {
+        ((byId[m] || {}).vlans || []).forEach(function (v) { nodeVlans[v] = true; });
+      });
+      nodes.push({
+        id: g.id, kind: 'group', label: g.label, icon: 'group', tier: 3,
+        planned: false, unconnected: false, vlans: Object.keys(nodeVlans),
+        card: g.id, members: g.members
+      });
+      lines.push({
+        id: 'groupline:' + g.id, kind: 'group', source: g.parent, target: g.id,
+        source_label: null, target_label: null, width: width, planned: planned,
+        vlans: Object.keys(vlans), warnings: [], card: null
+      });
+    });
+    var visible = {};
+    nodes.forEach(function (n) { visible[n.id] = true; });
+    lines = lines.filter(function (l) { return visible[l.source] && visible[l.target]; });
+    return {nodes: nodes, lines: lines};
   }
 
-  function render(container, data, state) {
+  // --- persistent renderer state ---------------------------------------------
+  var R = {
+    container: null, svg: null, layer: null, zoom: null,
+    data: null, positions: {}, manual: {}, layoutPending: null,
+    needFit: true, userZoomed: false, selected: null, current: null
+  };
+
+  function ensureSvg(container) {
+    if (R.svg && R.container === container && container.contains(R.svg.node())) {
+      return;
+    }
     container.textContent = '';
-    var svg = d3.select(container).append('svg')
+    R.container = container;
+    R.svg = d3.select(container).append('svg')
+      .attr('class', 'nl-svg')
       .attr('width', '100%')
       .attr('height', '100%')
-      .attr('viewBox', '0 0 1200 800')
-      .attr('preserveAspectRatio', 'xMidYMid meet')
       .style('display', 'block');
-
-    var g = svg.append('g').attr('class', 'zoom-layer');
-    svg.call(d3.zoom()
-      .scaleExtent([0.1, 4])
+    R.layer = R.svg.append('g').attr('class', 'zoom-layer');
+    R.zoom = d3.zoom()
+      .scaleExtent([0.05, 4])
       .on('zoom', function (event) {
-        g.attr('transform', event.transform);
-      }));
+        R.layer.attr('transform', event.transform);
+        // Level of detail: interface pills are unreadable when zoomed far out.
+        R.svg.classed('nl-lod-low', event.transform.k < 0.45);
+        if (event.sourceEvent) {
+          R.userZoomed = true;
+        }
+      });
+    R.svg.call(R.zoom).on('dblclick.zoom', null);
+    R.svg.on('click', function () {
+      NL.popover.close();
+    });
+    if (window.ResizeObserver) {
+      var lastW = 0, lastH = 0;
+      new ResizeObserver(function () {
+        var r = container.getBoundingClientRect();
+        if (!r.width || !r.height || (r.width === lastW && r.height === lastH)) {
+          return;
+        }
+        lastW = r.width;
+        lastH = r.height;
+        if (R.needFit || !R.userZoomed) {
+          fit(false);
+        }
+      }).observe(container);
+    }
+  }
 
-    var nodes = visibleNodes(data, state);
-    var lines = visibleLines(data, state);
-    var nodeById = {};
-    nodes.forEach(function (n) { nodeById[n.id] = n; });
-
-    // --- ELK layout ---------------------------------------------------------
+  // Run ELK on the visible graph. Resolves to {id: [cx, cy]}.
+  //
+  // Tiers become rows: the layered algorithm must put the two ends of every
+  // edge in different layers, so a same-tier link (core-a <-> core-b, a
+  // firewall next to the cores, two distribution switches cross-linked) would
+  // stack that tier into a tall chain. ELK therefore only sees cross-tier
+  // edges; same-tier links are drawn afterwards (as arcs when needed). Nodes
+  // linked within a tier are listed next to each other so ELK's model-order
+  // tie-break keeps them adjacent.
+  function elkLayout(graph, dims) {
+    var part = {};
+    graph.nodes.forEach(function (n) { part[n.id] = partitionOf(n); });
+    // Union-find over same-tier links -> cluster id per node.
+    var parent = {};
+    function find(x) {
+      while (parent[x] !== x) {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+      }
+      return x;
+    }
+    graph.nodes.forEach(function (n) { parent[n.id] = n.id; });
+    var crossEdges = [];
+    graph.lines.forEach(function (l) {
+      if (part[l.source] === part[l.target]) {
+        parent[find(l.source)] = find(l.target);
+      } else {
+        crossEdges.push(l);
+      }
+    });
+    var ordered = graph.nodes.slice().sort(function (a, b) {
+      var ka = [part[a.id], find(a.id), a.id], kb = [part[b.id], find(b.id), b.id];
+      for (var i = 0; i < 3; i++) {
+        if (ka[i] < kb[i]) { return -1; }
+        if (ka[i] > kb[i]) { return 1; }
+      }
+      return 0;
+    });
     var layout = {
       id: 'root',
       layoutOptions: {
         'elk.algorithm': 'layered',
         'elk.direction': 'DOWN',
         'elk.partitioning.activate': 'true',
-        'elk.layered.spacing.nodeNodeBetweenLayers': '90',
-        'elk.spacing.nodeNode': '80',
+        'elk.separateConnectedComponents': 'false',
+        'elk.layered.spacing.nodeNodeBetweenLayers': '110',
+        'elk.spacing.nodeNode': '44',
         'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
+        'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
+        'elk.layered.nodePlacement.bk.fixedAlignment': 'BALANCED',
+        'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
         'elk.edgeRouting': 'POLYLINE'
       },
-      children: nodes.map(function (n) {
-        var dim = dimsOf(n);
+      children: ordered.map(function (n) {
         return {
-          id: n.id,
-          width: dim.w,
-          height: dim.h,
-          layoutOptions: {'elk.partitioning.partition': String(partitionOf(n))}
+          id: n.id, width: dims[n.id].w, height: dims[n.id].h,
+          layoutOptions: {'elk.partitioning.partition': String(part[n.id])}
         };
       }),
-      edges: lines.map(function (l) {
+      edges: crossEdges.map(function (l) {
         return {id: l.id, sources: [l.source], targets: [l.target]};
       })
     };
-
-    // VLAN-chip highlight/dim state (prototype rPhys semantics). Defined
-    // BEFORE the ELK callback so the d3 accessors below can use it: d3 calls
-    // .style('opacity', nodeOpacity) synchronously during the join, and a
-    // `var` declared later in the same function would still be undefined
-    // (hoisting) at that moment.
-    var selectedVid = null;
-    if (state.selectedVlan) {
-      var vidMatch = String(state.selectedVlan).match(/^vlan:(\d+)$/);
-      if (vidMatch) {
-        selectedVid = parseInt(vidMatch[1], 10);
-      }
-    }
-    var pkToVidMap = pkToVid(data);
-    function carries(line) {
-      if (selectedVid === null) {
-        return true;
-      }
-      return (line.vlans || []).some(function (v) {
-        return pkToVidMap[v] === selectedVid;
+    return new ELK().layout(layout).then(function (result) {
+      var pos = {};
+      (result.children || []).forEach(function (c) {
+        pos[c.id] = [c.x + c.width / 2, c.y + c.height / 2];
       });
-    }
-    function lineStroke(d) {
-      if (selectedVid !== null && carries(d)) {
-        var vlan = (data.vlans || []).find(function (v) { return v.vid === selectedVid; });
-        if (vlan) {
-          return vlan.color;
-        }
-      }
-      if (d.planned) {
-        return 'var(--nl-planned)';
-      }
-      return 'var(--nl-line)';
-    }
-    function lineWidth(d) {
-      if (selectedVid !== null && carries(d)) {
-        return Math.max(3, d.width || 1);
-      }
-      return d.width || 1;
-    }
-    function lineOpacity(d) {
-      if (selectedVid !== null && !carries(d)) {
-        return 0.15;
-      }
-      return 1;
-    }
-    function nodeOpacity(d) {
-      if (selectedVid !== null) {
-        var carried = (d.vlans || []).some(function (v) {
-          return pkToVidMap[v] === selectedVid;
-        });
-        if (!carried) {
-          return 0.25;
-        }
-        return d.unconnected ? 0.5 : 1;
-      }
-      return d.unconnected ? 0.5 : 1;
-    }
-
-    var elk = new ELK();
-    elk.layout(layout).then(function (result) {
-      var positions = {};
-      (result.children || []).forEach(function (child) {
-        positions[child.id] = [child.x + child.width / 2, child.y + child.height / 2];
-      });
-
-      // Saved positions override ELK positions.
-      if (data.positions) {
-        Object.keys(data.positions).forEach(function (id) {
-          if (positions[id] && Array.isArray(data.positions[id])) {
-            positions[id] = [data.positions[id][0], data.positions[id][1]];
-          }
-        });
-      }
-
-      var nodeSel = g.selectAll('g.node')
-        .data(nodes, function (d) { return d.id; })
-        .join('g')
-        .attr('class', function (d) { return 'node nl-node nl-kind-' + d.tier; })
-        .attr('transform', function (d) {
-          var p = positions[d.id] || [0, 0];
-          return 'translate(' + (p[0] - dimsOf(d).w / 2) + ',' + (p[1] - dimsOf(d).h / 2) + ')';
-        })
-        .style('opacity', nodeOpacity);
-
-      nodeSel.append('rect')
-        .attr('width', function (d) { return dimsOf(d).w; })
-        .attr('height', function (d) { return dimsOf(d).h; })
-        .attr('rx', 8)
-        .attr('stroke-width', 1)
-        .attr('stroke-dasharray', function (d) { return d.planned ? '4 3' : null; });
-
-      // The MDI icon sits inside the box, left of the label (prototype style).
-      nodeSel.append('path')
-        .attr('class', 'nl-node-icon')
-        .attr('d', function (d) { return NL.iconPath(d.icon); })
-        .attr('transform', function (d) {
-          var dim = dimsOf(d);
-          var scale = dim.icon / 24;
-          return 'translate(10,' + ((dim.h - dim.icon) / 2) + ') scale(' + scale + ')';
-        });
-
-      // Label inside the box, right of the icon; optional IP sublabel below it.
-      var nodeText = nodeSel.append('text')
-        .attr('x', function (d) { return 10 + dimsOf(d).icon + 8; })
-        .attr('y', function (d) { return dimsOf(d).h / 2; })
-        .attr('dominant-baseline', 'central')
-        .attr('text-anchor', 'start')
-        .attr('class', function (d) { return d.tier === 3 ? 'nl-node-sublabel' : 'nl-node-label'; })
-        .text(function (d) { return d.label; });
-
-      // IP addresses under the label when the toggle is on (§9.6).
-      if (state.showIps) {
-        nodeText.append('tspan')
-          .attr('x', function (d) { return 10 + dimsOf(d).icon + 8; })
-          .attr('dy', function (d) { return dimsOf(d).h >= 44 ? -1 : 13; })
-          .attr('class', 'nl-node-sublabel')
-          .text(function (d) {
-            if (state.selectedVlan && d.ip_by_vlan && d.ip_by_vlan[state.selectedVlan]) {
-              return d.ip_by_vlan[state.selectedVlan];
-            }
-            return d.primary_ip || '';
-          });
-      }
-
-      // Lines run between the node-box borders (not the centers).
-      function lineEnds(d) {
-        var a = positions[d.source], b = positions[d.target];
-        var na = nodeById[d.source], nb = nodeById[d.target];
-        if (!a || !b || !na || !nb) {
-          return null;
-        }
-        return {
-          p1: borderPoint(a, b, dimsOf(na)),
-          p2: borderPoint(b, a, dimsOf(nb))
-        };
-      }
-      function lineCoords(el, d) {
-        var e = lineEnds(d);
-        if (!e) {
-          return;
-        }
-        el.setAttribute('x1', e.p1[0]);
-        el.setAttribute('y1', e.p1[1]);
-        el.setAttribute('x2', e.p2[0]);
-        el.setAttribute('y2', e.p2[1]);
-      }
-      // Point at fraction t along the visible (border-to-border) line segment.
-      function pointOnLine(d, t) {
-        var e = lineEnds(d);
-        if (!e) {
-          return [0, 0];
-        }
-        return [e.p1[0] + t * (e.p2[0] - e.p1[0]),
-                e.p1[1] + t * (e.p2[1] - e.p1[1])];
-      }
-
-      // The VLAN-chip highlight/dim helpers (selectedVid, pkToVidMap,
-      // carries, lineStroke, lineWidth, lineOpacity, nodeOpacity) are defined
-      // above the ELK call — d3 invokes the accessors synchronously during
-      // the joins below, so they must already be initialized.
-
-      var lineSel = g.selectAll('line.nl-line')
-        .data(lines, function (d) { return d.id; })
-        .join('line')
-        .attr('class', 'nl-line')
-        .each(function (d) { lineCoords(this, d); })
-        .attr('stroke', lineStroke)
-        .attr('stroke-width', lineWidth)
-        .attr('opacity', lineOpacity)
-        .attr('stroke-dasharray', function (d) {
-          if (d.planned) {
-            return '6 4';
-          }
-          if (d.kind === 'circuit') {
-            return '8 4';
-          }
-          if (d.kind === 'wireless') {
-            return '2 4';
-          }
-          return null;
-        });
-
-      // Wide transparent hit line per link (prototype: stroke-width 14).
-      var hitSel = g.selectAll('line.nl-line-hit')
-        .data(lines, function (d) { return d.id; })
-        .join('line')
-        .attr('class', 'nl-line-hit')
-        .each(function (d) { lineCoords(this, d); })
-        .attr('stroke', 'transparent')
-        .attr('stroke-width', 14)
-        .style('cursor', 'pointer')
-        .on('click', function (event, d) {
-          event.stopPropagation();
-          NL.popover.open(data.cards[d.card] || null, event);
-        });
-
-      // Interface-name pills on top of the lines (prototype rPhys: one pill at
-      // t=.5 for a collapsed LAG, two at t=.38/.62 for a plain link). Each pill
-      // is a rounded rect sized to its text and follows dragged nodes.
-      var pillData = [];
-      lines.forEach(function (l) {
-        if (!l.source_label) {
-          return;
-        }
-        pillData.push({line: l, text: l.source_label, t: l.kind === 'lag' ? 0.5 : 0.38});
-        if (l.kind !== 'lag' && l.target_label) {
-          pillData.push({line: l, text: l.target_label, t: 0.62});
-        }
-      });
-      var pillSel = g.selectAll('g.nl-pill')
-        .data(pillData, function (d) { return d.line.id + ':' + d.t; })
-        .join('g')
-        .attr('class', 'nl-pill')
-        .style('cursor', 'pointer')
-        .on('click', function (event, d) {
-          event.stopPropagation();
-          NL.popover.open(data.cards[d.line.card] || null, event);
-        });
-      pillSel.append('rect')
-        .attr('class', 'nl-pill-bg')
-        .attr('height', 18)
-        .attr('rx', 9);
-      pillSel.append('text')
-        .attr('class', 'nl-pill-text')
-        .attr('text-anchor', 'middle')
-        .attr('dominant-baseline', 'central')
-        .text(function (d) { return d.text; });
-
-      function placePills() {
-        pillSel.each(function (d) {
-          var p = pointOnLine(d.line, d.t);
-          var text = d3.select(this).select('text');
-          var len = text.node() ? text.node().getComputedTextLength() : 40;
-          var w = len + 14;
-          d3.select(this).select('rect')
-            .attr('x', p[0] - w / 2)
-            .attr('y', p[1] - 9)
-            .attr('width', w);
-          text.attr('x', p[0]).attr('y', p[1]);
-        });
-      }
-      placePills();
-
-      // Warning badge (prototype's amber "!" circle) at the midpoint of lines
-      // that carry cable warnings.
-      var badgeSel = g.selectAll('g.nl-warn-badge')
-        .data(lines.filter(function (l) { return (l.warnings || []).length; }),
-              function (d) { return d.id; })
-        .join('g')
-        .attr('class', 'nl-warn-badge')
-        .style('cursor', 'pointer')
-        .on('click', function (event, d) {
-          event.stopPropagation();
-          NL.popover.open(data.cards[d.card] || null, event);
-        });
-      badgeSel.append('circle')
-        .attr('class', 'nl-warn-circle')
-        .attr('r', 9);
-      badgeSel.append('text')
-        .attr('class', 'nl-warn-text')
-        .attr('text-anchor', 'middle')
-        .attr('dominant-baseline', 'central')
-        .text('!');
-
-      function placeBadges() {
-        badgeSel.each(function (l) {
-          var p = pointOnLine(l, 0.5);
-          d3.select(this).select('circle').attr('cx', p[0] + 16).attr('cy', p[1]);
-          d3.select(this).select('text').attr('x', p[0] + 16).attr('y', p[1]);
-        });
-      }
-      placeBadges();
-
-      function repositionOverlays() {
-        lineSel.each(function (l) { lineCoords(this, l); });
-        hitSel.each(function (l) { lineCoords(this, l); });
-        placePills();
-        placeBadges();
-      }
-
-      // Drag nodes; on drag end optionally save positions. Everything anchored
-      // to a segment (lines, hit lines, pills, badges) follows the drag.
-      nodeSel.call(d3.drag()
-        .on('drag', function (event, d) {
-          var p = positions[d.id];
-          p[0] += event.dx;
-          p[1] += event.dy;
-          var dim = dimsOf(d);
-          d3.select(this).attr('transform',
-            'translate(' + (p[0] - dim.w / 2) + ',' + (p[1] - dim.h / 2) + ')');
-          repositionOverlays();
-        })
-        .on('end', function () {
-          if (state.savePositions) {
-            NL.savePositionsDebounced(data.view, positions);
-          }
-        }));
-
-      // Click node -> card; group nodes toggle expansion instead.
-      nodeSel.on('click', function (event, d) {
-        event.stopPropagation();
-        if (d.kind === 'group') {
-          if (state.expandedGroups.has(d.id)) {
-            state.expandedGroups.delete(d.id);
-          } else {
-            state.expandedGroups.add(d.id);
-          }
-          NL.rerender();
-          return;
-        }
-        NL.popover.open(data.cards[d.card] || null, event);
-      });
-      svg.on('click', function () {
-        NL.popover.close();
-      });
-
-      NL.fitButton = function () {
-        fitTo(extentOf(positions, nodeById));
-      };
-      fitTo(extentOf(positions, nodeById));
-    }).catch(function (err) {
-      container.textContent = NL.CONFIG.strings.error + ' ' + err;
+      return pos;
     });
   }
 
-  // Fit the content extent to the SVG viewport by setting the viewBox.
-  function fitTo(extent) {
-    var svgEl = document.querySelector('#netlens-canvas svg');
-    if (!svgEl || !extent) {
-      return;
-    }
-    var pad = 60;
-    var w = Math.max(extent.w + pad * 2, 1);
-    var h = Math.max(extent.h + pad * 2, 1);
-    svgEl.setAttribute('viewBox', (extent.x - pad) + ' ' + (extent.y - pad) + ' ' + w + ' ' + h);
-  }
-
-  function extentOf(positions, nodeById) {
-    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    Object.keys(positions).forEach(function (id) {
-      var p = positions[id];
-      var dim = (nodeById[id] && dimsOf(nodeById[id])) || DIM_TIER[3];
-      if (p[0] - dim.w / 2 < minX) { minX = p[0] - dim.w / 2; }
-      if (p[1] - dim.h / 2 < minY) { minY = p[1] - dim.h / 2; }
-      if (p[0] + dim.w / 2 > maxX) { maxX = p[0] + dim.w / 2; }
-      if (p[1] + dim.h / 2 > maxY) { maxY = p[1] + dim.h / 2; }
+  // Place nodes that have no position yet (revealed group members, a group
+  // node being collapsed again) next to related nodes, without moving others.
+  function placeMissing(data, graph, dims) {
+    var groupsById = {};
+    (data.groups || []).forEach(function (g) { groupsById[g.id] = g; });
+    var pending = {};
+    graph.nodes.forEach(function (n) {
+      if (R.positions[n.id]) {
+        return;
+      }
+      if (n.kind === 'group') {
+        var pts = (n.members || []).map(function (m) { return R.positions[m]; }).filter(Boolean);
+        if (pts.length) {
+          R.positions[n.id] = [d3.mean(pts, function (p) { return p[0]; }),
+                               d3.min(pts, function (p) { return p[1]; })];
+          return;
+        }
+        var parent = R.positions[(groupsById[n.id] || {}).parent];
+        R.positions[n.id] = parent ? [parent[0], parent[1] + 140] : [0, 0];
+        return;
+      }
+      var key = n.group || 'loose';
+      (pending[key] = pending[key] || []).push(n);
     });
-    if (minX === Infinity) {
-      return null;
-    }
-    return {x: minX, y: minY, w: maxX - minX, h: maxY - minY};
+    Object.keys(pending).forEach(function (key) {
+      var members = pending[key];
+      var anchor = R.positions[key];
+      if (!anchor && groupsById[key]) {
+        var p = R.positions[groupsById[key].parent];
+        anchor = p ? [p[0], p[1] + 140] : null;
+      }
+      anchor = anchor || [0, 0];
+      var cols = Math.min(members.length, 6);
+      var cellW = d3.max(members, function (n) { return dims[n.id].w; }) + 16;
+      var cellH = d3.max(members, function (n) { return dims[n.id].h; }) + 24;
+      members.forEach(function (n, i) {
+        var col = i % cols, row = Math.floor(i / cols);
+        R.positions[n.id] = [anchor[0] + (col - (cols - 1) / 2) * cellW, anchor[1] + row * cellH];
+      });
+    });
   }
 
-  // Line endpoints on the node border, not the node center: the line must start
-  // at the edge of the box, not underneath the icon.
-  function borderPoint(pos, toward, dims) {
-    if (!pos || !toward) {
-      return pos || [0, 0];
-    }
-    var dx = toward[0] - pos[0];
-    var dy = toward[1] - pos[1];
+  // --- geometry --------------------------------------------------------------
+  // Where the ray from the box center `pos` toward `toward` leaves the box.
+  function borderPoint(pos, toward, dim) {
+    var dx = toward[0] - pos[0], dy = toward[1] - pos[1];
     var len = Math.sqrt(dx * dx + dy * dy);
     if (!len) {
-      return pos;
+      return [pos[0], pos[1]];
     }
     var ux = dx / len, uy = dy / len;
-    // Half-extents of the node box.
-    var hw = dims.w / 2, hh = dims.h / 2;
-    var tx = ux !== 0 ? hw / Math.abs(ux) : Infinity;
-    var ty = uy !== 0 ? hh / Math.abs(uy) : Infinity;
+    var tx = ux !== 0 ? (dim.w / 2) / Math.abs(ux) : Infinity;
+    var ty = uy !== 0 ? (dim.h / 2) / Math.abs(uy) : Infinity;
     var t = Math.min(tx, ty);
     return [pos[0] + ux * t, pos[1] + uy * t];
   }
 
-  function visibleNodes(data, state) {
-    var collapsed = {};
-    (data.groups || []).forEach(function (group) {
-      if (!state.expandedGroups.has(group.id)) {
-        collapsed[group.id] = true;
-      }
+  // Parallel links between the same two nodes fan out as gentle curves.
+  function assignOffsets(lines) {
+    var pairs = {};
+    lines.forEach(function (l) {
+      var key = l.source < l.target ? l.source + '|' + l.target : l.target + '|' + l.source;
+      (pairs[key] = pairs[key] || []).push(l);
     });
-    var nodes = (data.nodes || []).filter(function (n) {
-      return !(n.group && collapsed[n.group]);
-    });
-    // One node per collapsed group, connected to its parent switch.
-    (data.groups || []).forEach(function (group) {
-      if (!collapsed[group.id]) {
-        return;
-      }
-      nodes.push({
-        id: group.id,
-        kind: 'group',
-        label: group.label,
-        icon: 'group',
-        tier: 3,
-        color: '#64748b',
-        planned: false,
-        unconnected: false,
-        vlans: [],
-        card: group.id
+    var offsets = {};
+    Object.keys(pairs).forEach(function (key) {
+      var group = pairs[key];
+      group.forEach(function (l, i) {
+        offsets[l.id] = (i - (group.length - 1) / 2) * PARALLEL_GAP;
       });
     });
-    return nodes;
+    return offsets;
   }
 
-  function visibleLines(data, state) {
-    var nodeIds = {};
-    visibleNodes(data, state).forEach(function (n) {
-      nodeIds[n.id] = true;
+  function lineGeometry(l, dims, offsets) {
+    var a = R.positions[l.source], b = R.positions[l.target];
+    if (!a || !b) {
+      return null;
+    }
+    var off = offsets[l.id] || 0;
+    // Two nodes on the same row with other boxes in between: arc over them
+    // instead of drawing straight through the boxes.
+    if (Math.abs(a[1] - b[1]) < 2 && rowBlocked(l, a, b, dims)) {
+      var dxr = Math.abs(b[0] - a[0]);
+      var lift = Math.min(160, 26 + dxr * 0.18) + Math.abs(off);
+      var cTop = [(a[0] + b[0]) / 2, Math.min(a[1], b[1]) - 2 * lift];
+      return {p1: borderPoint(a, cTop, dims[l.source]), p2: borderPoint(b, cTop, dims[l.target]), c: cTop};
+    }
+    if (!off) {
+      var p1 = borderPoint(a, b, dims[l.source]);
+      var p2 = borderPoint(b, a, dims[l.target]);
+      return {p1: p1, p2: p2, c: null};
+    }
+    // Perpendicular from the canonical (sorted) direction so every link of a
+    // pair bends to its own side whatever its source/target order.
+    var s = l.source < l.target ? a : b, t = l.source < l.target ? b : a;
+    var dx = t[0] - s[0], dy = t[1] - s[1];
+    var len = Math.sqrt(dx * dx + dy * dy) || 1;
+    var nx = -dy / len, ny = dx / len;
+    var c = [(a[0] + b[0]) / 2 + nx * off * 2, (a[1] + b[1]) / 2 + ny * off * 2];
+    return {p1: borderPoint(a, c, dims[l.source]), p2: borderPoint(b, c, dims[l.target]), c: c};
+  }
+
+  function rowBlocked(l, a, b, dims) {
+    var lo = Math.min(a[0], b[0]), hi = Math.max(a[0], b[0]);
+    var ids = Object.keys(dims);
+    for (var i = 0; i < ids.length; i++) {
+      var id = ids[i];
+      if (id === l.source || id === l.target) {
+        continue;
+      }
+      var p = R.positions[id];
+      if (p && p[0] > lo && p[0] < hi && Math.abs(p[1] - a[1]) < dims[id].h / 2 + 2) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function pointAt(g, t) {
+    if (!g.c) {
+      return [g.p1[0] + t * (g.p2[0] - g.p1[0]), g.p1[1] + t * (g.p2[1] - g.p1[1])];
+    }
+    var u = 1 - t;
+    return [u * u * g.p1[0] + 2 * u * t * g.c[0] + t * t * g.p2[0],
+            u * u * g.p1[1] + 2 * u * t * g.c[1] + t * t * g.p2[1]];
+  }
+
+  function pathOf(g) {
+    if (!g) {
+      return '';
+    }
+    if (!g.c) {
+      return 'M' + g.p1[0] + ',' + g.p1[1] + 'L' + g.p2[0] + ',' + g.p2[1];
+    }
+    return 'M' + g.p1[0] + ',' + g.p1[1] + 'Q' + g.c[0] + ',' + g.c[1] + ' ' + g.p2[0] + ',' + g.p2[1];
+  }
+
+  // --- main entry ------------------------------------------------------------
+  function render(container, data, state) {
+    ensureSvg(container);
+    if (R.data !== data) {
+      // New dataset: lay it out once. Saved positions (server) and positions
+      // the user dragged in this page override the computed layout.
+      R.data = data;
+      R.selected = null;
+      R.needFit = true;
+      var manual = {};
+      Object.keys(data.positions || {}).forEach(function (id) {
+        var p = data.positions[id];
+        if (Array.isArray(p) && p.length === 2 && isFinite(p[0]) && isFinite(p[1])) {
+          manual[id] = [p[0], p[1]];
+        }
+      });
+      Object.keys(R.manual).forEach(function (id) { manual[id] = R.manual[id]; });
+      R.manual = manual;
+      R.positions = {};
+      var graph = visibleGraph(data, state);
+      var dims = {};
+      graph.nodes.forEach(function (n) { dims[n.id] = sizeNode(n, state); });
+      var pending = R.layoutPending = elkLayout(graph, dims).then(function (pos) {
+        if (R.layoutPending !== pending || R.data !== data) {
+          return;
+        }
+        R.layoutPending = null;
+        R.positions = pos;
+        Object.keys(R.manual).forEach(function (id) {
+          R.positions[id] = R.manual[id].slice();
+        });
+        draw(data, NL.state);
+      }).catch(function (err) {
+        container.textContent = NL.CONFIG.strings.error + ' ' + err;
+        R.svg = null;
+      });
+      return;
+    }
+    if (R.layoutPending) {
+      return;  // the pending layout draws with the latest state when it lands
+    }
+    draw(data, state);
+  }
+
+  // Re-run the automatic layout, forgetting dragged/saved positions.
+  function resetLayout() {
+    R.manual = {};
+    var data = R.data;
+    R.data = null;
+    if (data && R.container) {
+      render(R.container, data, NL.state);
+    }
+  }
+
+  function draw(data, state) {
+    var graph = visibleGraph(data, state);
+    var dims = {};
+    var nodeById = {};
+    graph.nodes.forEach(function (n) {
+      dims[n.id] = sizeNode(n, state);
+      nodeById[n.id] = n;
     });
-    return (data.lines || []).filter(function (l) {
-      return nodeIds[l.source] && nodeIds[l.target];
+    placeMissing(data, graph, dims);
+    var offsets = assignOffsets(graph.lines);
+    R.current = {graph: graph, dims: dims, nodeById: nodeById, offsets: offsets};
+
+    // VLAN-chip highlight/dim (prototype rPhys). Chips use 'vlan:<vid>',
+    // lines and nodes carry 'vlan:<pk>'; map pk -> vid to compare.
+    var selectedVid = null;
+    var m = String(state.selectedVlan || '').match(/^vlan:(\d+)$/);
+    if (m) {
+      selectedVid = parseInt(m[1], 10);
+    }
+    var pkToVid = {}, vlanColor = null;
+    (data.vlans || []).forEach(function (v) {
+      pkToVid[v.id] = v.vid;
+      if (v.vid === selectedVid) {
+        vlanColor = v.color;
+      }
+    });
+    function hasVid(list) {
+      return (list || []).some(function (v) { return pkToVid[v] === selectedVid; });
+    }
+    function carries(l) {
+      return selectedVid === null || hasVid(l.vlans);
+    }
+    function lineStroke(l) {
+      if (selectedVid !== null && carries(l) && vlanColor) {
+        return vlanColor;
+      }
+      if (l.planned) {
+        return 'var(--nl-planned)';
+      }
+      return l.kind === 'lag' ? 'var(--nl-lag)' : 'var(--nl-line)';
+    }
+    function lineWidth(l) {
+      var w = l.width || 1;
+      if (selectedVid !== null && carries(l)) {
+        w = Math.max(3, w);
+      }
+      if (R.selected && R.selected === l.card) {
+        w += 2;
+      }
+      return w;
+    }
+    function lineOpacity(l) {
+      return selectedVid !== null && !carries(l) ? 0.15 : 1;
+    }
+    function nodeOpacity(n) {
+      if (selectedVid !== null && !hasVid(n.vlans)) {
+        return 0.25;
+      }
+      return n.unconnected ? 0.6 : 1;
+    }
+
+    var layer = R.layer;
+    layer.selectAll('*').remove();
+    var linesG = layer.append('g').attr('class', 'nl-lines');
+    var nodesG = layer.append('g').attr('class', 'nl-nodes');
+    var overG = layer.append('g').attr('class', 'nl-overlays');
+
+    function geo(l) {
+      return lineGeometry(l, dims, offsets);
+    }
+
+    // Links: visible path + wide transparent hit path (prototype: 14px).
+    var lineSel = linesG.selectAll('path.nl-line')
+      .data(graph.lines, function (l) { return l.id; })
+      .join('path')
+      .attr('class', function (l) { return 'nl-line nl-line-' + l.kind; })
+      .attr('data-id', function (l) { return l.id; })
+      .attr('fill', 'none')
+      .attr('d', function (l) { return pathOf(geo(l)); })
+      .attr('stroke', lineStroke)
+      .attr('stroke-width', lineWidth)
+      .attr('stroke-linecap', 'round')
+      .attr('opacity', lineOpacity)
+      .attr('stroke-dasharray', function (l) {
+        if (l.planned) {
+          return '6 4';
+        }
+        if (l.kind === 'circuit') {
+          return '8 4';
+        }
+        if (l.kind === 'wireless') {
+          return '2 4';
+        }
+        return null;
+      });
+
+    var hitSel = linesG.selectAll('path.nl-line-hit')
+      .data(graph.lines.filter(function (l) { return l.card; }), function (l) { return l.id; })
+      .join('path')
+      .attr('class', 'nl-line-hit')
+      .attr('data-id', function (l) { return l.id; })
+      .attr('fill', 'none')
+      .attr('stroke', 'transparent')
+      .attr('stroke-width', 14)
+      .attr('d', function (l) { return pathOf(geo(l)); })
+      .on('click', function (event, l) {
+        event.stopPropagation();
+        openCard(l.card, event);
+      });
+
+    // Nodes.
+    var nodeSel = nodesG.selectAll('g.node')
+      .data(graph.nodes, function (n) { return n.id; })
+      .join('g')
+      .attr('class', function (n) {
+        return 'node nl-node nl-kind-' + (n.tier in TIER ? n.tier : 3) +
+               (n.kind === 'group' ? ' nl-group' : '') +
+               (R.selected && R.selected === n.card ? ' nl-selected' : '');
+      })
+      .attr('data-id', function (n) { return n.id; })
+      .attr('transform', function (n) { return nodeTransform(n, dims); })
+      .style('opacity', nodeOpacity);
+
+    nodeSel.append('title').text(function (n) {
+      return n.kind === 'group' ? n.label + ' — ' + (NL.CONFIG.strings.expand_group || 'click to expand')
+                                : n.label;
+    });
+    nodeSel.append('rect')
+      .attr('width', function (n) { return dims[n.id].w; })
+      .attr('height', function (n) { return dims[n.id].h; })
+      .attr('rx', 8)
+      .attr('stroke-dasharray', function (n) {
+        return n.planned ? '4 3' : (n.kind === 'group' ? '6 3' : null);
+      });
+    nodeSel.append('path')
+      .attr('class', 'nl-node-icon')
+      .attr('d', function (n) { return NL.iconPath(n.icon); })
+      .attr('transform', function (n) {
+        var d = dims[n.id];
+        return 'translate(' + PAD_X + ',' + ((d.h - d.icon) / 2) + ') scale(' + (d.icon / 24) + ')';
+      });
+    nodeSel.append('text')
+      .attr('class', 'nl-node-label')
+      .attr('x', function (n) { return PAD_X + dims[n.id].icon + ICON_GAP; })
+      .attr('y', function (n) { return dims[n.id].ip ? dims[n.id].h / 2 - 8 : dims[n.id].h / 2; })
+      .attr('dominant-baseline', 'central')
+      .style('font-size', function (n) { return dims[n.id].font + 'px'; })
+      .style('font-weight', function (n) { return dims[n.id].weight; })
+      .text(function (n) { return dims[n.id].label; });
+    nodeSel.filter(function (n) { return dims[n.id].ip; })
+      .append('text')
+      .attr('class', 'nl-node-sublabel')
+      .attr('x', function (n) { return PAD_X + dims[n.id].icon + ICON_GAP; })
+      .attr('y', function (n) { return dims[n.id].h / 2 + 9; })
+      .attr('dominant-baseline', 'central')
+      .text(function (n) { return dims[n.id].ip; });
+    nodeSel.filter(function (n) { return n.kind === 'group'; })
+      .append('text')
+      .attr('class', 'nl-group-plus')
+      .attr('x', function (n) { return dims[n.id].w - 14; })
+      .attr('y', function (n) { return dims[n.id].h / 2; })
+      .attr('text-anchor', 'middle')
+      .attr('dominant-baseline', 'central')
+      .text('+');
+
+    // Interface pills: A-side label near A, B-side label near B; a LAG whose
+    // two ends share a name gets one pill in the middle (prototype).
+    var pillData = [];
+    if (state.showIfNames) {
+      graph.lines.forEach(function (l) {
+        if (!l.source_label && !l.target_label) {
+          return;
+        }
+        if (l.kind === 'lag' && l.source_label === l.target_label) {
+          pillData.push({line: l, text: l.source_label, end: 'mid'});
+          return;
+        }
+        if (l.source_label) {
+          pillData.push({line: l, text: l.source_label, end: 'a'});
+        }
+        if (l.target_label) {
+          pillData.push({line: l, text: l.target_label, end: 'b'});
+        }
+        // Fallback for links too short for two pills: one "A · B" pill.
+        if (l.source_label && l.target_label) {
+          pillData.push({line: l, text: NL.shortIfName(l.source_label) + ' · ' + NL.shortIfName(l.target_label),
+                         end: 'ab'});
+        }
+      });
+    }
+    pillData.forEach(function (p) {
+      p.text = fitText(p.end === 'ab' ? p.text : NL.shortIfName(p.text), 11, 400, p.end === 'ab' ? 180 : 110);
+      p.w = Math.ceil(textWidth(p.text, 11, 400)) + 14;
+    });
+    var pillsByLine = {};
+    pillData.forEach(function (p) {
+      (pillsByLine[p.line.id] = pillsByLine[p.line.id] || {})[p.end] = p;
+    });
+    pillData.sort(function (x, y) {
+      var rx = x.end === 'mid' || x.end === 'ab' ? 0 : 1, ry = y.end === 'mid' || y.end === 'ab' ? 0 : 1;
+      return rx - ry;
+    });
+    var pillSel = overG.selectAll('g.nl-pill')
+      .data(pillData, function (p) { return p.line.id + ':' + p.end; })
+      .join('g')
+      .attr('class', 'nl-pill')
+      .style('opacity', function (p) { return lineOpacity(p.line) < 1 ? 0.25 : 1; })
+      .on('click', function (event, p) {
+        event.stopPropagation();
+        openCard(p.line.card, event);
+      });
+    pillSel.append('rect').attr('class', 'nl-pill-bg').attr('height', 18).attr('rx', 9)
+      .attr('width', function (p) { return p.w; });
+    pillSel.append('text').attr('class', 'nl-pill-text')
+      .attr('text-anchor', 'middle').attr('dominant-baseline', 'central')
+      .text(function (p) { return p.text; });
+
+    // Warning badge (prototype's amber "!") in the middle of a link.
+    var badgeSel = overG.selectAll('g.nl-warn-badge')
+      .data(graph.lines.filter(function (l) { return (l.warnings || []).length; }),
+            function (l) { return l.id; })
+      .join('g')
+      .attr('class', 'nl-warn-badge')
+      .style('opacity', function (l) { return lineOpacity(l) < 1 ? 0.25 : 1; })
+      .on('click', function (event, l) {
+        event.stopPropagation();
+        openCard(l.card, event);
+      });
+    badgeSel.append('title').text(function (l) {
+      return (l.warnings || []).map(function (w) { return NL.CHECK_LABELS[w] || w; }).join(', ');
+    });
+    badgeSel.append('circle').attr('class', 'nl-warn-circle').attr('r', 8);
+    badgeSel.append('text').attr('class', 'nl-warn-text')
+      .attr('text-anchor', 'middle').attr('dominant-baseline', 'central').text('!');
+
+    // Pill placement: each label sits next to its own end of the link and
+    // slides along the link until it no longer overlaps another pill or a
+    // node box. A link too short for two pills shows one combined pill, or
+    // none when even that does not fit (the card still has the names).
+    function alongExtent(g, w) {
+      var dx = g.p2[0] - g.p1[0], dy = g.p2[1] - g.p1[1];
+      var len = Math.sqrt(dx * dx + dy * dy) || 1;
+      return {len: len, along: Math.abs(dx / len) * w / 2 + Math.abs(dy / len) * 9};
+    }
+    function overlaps(r, rects) {
+      for (var i = 0; i < rects.length; i++) {
+        var o = rects[i];
+        if (r.x < o.x + o.w && r.x + r.w > o.x && r.y < o.y + o.h && r.y + r.h > o.y) {
+          return true;
+        }
+      }
+      return false;
+    }
+    function placeOverlays() {
+      var obstacles = [];
+      graph.nodes.forEach(function (n) {
+        var p = R.positions[n.id], d = dims[n.id];
+        if (p) {
+          obstacles.push({x: p[0] - d.w / 2 - 2, y: p[1] - d.h / 2 - 2, w: d.w + 4, h: d.h + 4});
+        }
+      });
+      var mids = {};
+      var placement = {};
+      // Decide per link which pills show.
+      Object.keys(pillsByLine).forEach(function (lid) {
+        var ps = pillsByLine[lid];
+        var g = geo(ps.a ? ps.a.line : (ps.mid || ps.b || ps.ab).line);
+        if (!g) {
+          return;
+        }
+        if (ps.mid) {
+          placement[lid + ':mid'] = {g: g, t: 0.5};
+          return;
+        }
+        var ea = ps.a ? alongExtent(g, ps.a.w) : null;
+        var eb = ps.b ? alongExtent(g, ps.b.w) : null;
+        var len = (ea || eb).len;
+        if (ea && eb && len < ea.along + eb.along + 34) {
+          var eab = alongExtent(g, ps.ab.w);
+          if (len > 2 * eab.along + 12) {
+            placement[lid + ':ab'] = {g: g, t: 0.5};
+          }
+          return;
+        }
+        if (ea) {
+          placement[lid + ':a'] = {g: g, ext: ea, fromEnd: false};
+        }
+        if (eb) {
+          placement[lid + ':b'] = {g: g, ext: eb, fromEnd: true};
+        }
+      });
+      var placed = [];
+      pillSel.each(function (p) {
+        var key = p.line.id + ':' + p.end;
+        var pl = placement[key];
+        var el = d3.select(this);
+        if (!pl) {
+          el.style('display', 'none');
+          return;
+        }
+        el.style('display', null);
+        var pt, rect;
+        if (pl.t !== undefined) {
+          pt = pointAt(pl.g, pl.t);
+          mids[p.line.id] = p.w;
+        } else {
+          var base = 10 + pl.ext.along, max = pl.ext.len / 2 - 4;
+          var best = null;
+          for (var d = base; d <= Math.max(base, max); d += 12) {
+            var t = Math.min(0.5, d / pl.ext.len);
+            var cand = pointAt(pl.g, pl.fromEnd ? 1 - t : t);
+            var r = {x: cand[0] - p.w / 2 - 1, y: cand[1] - 10, w: p.w + 2, h: 20};
+            if (!best) {
+              best = cand;
+            }
+            if (!overlaps(r, placed) && !overlaps(r, obstacles)) {
+              best = cand;
+              break;
+            }
+          }
+          pt = best;
+        }
+        rect = {x: pt[0] - p.w / 2 - 1, y: pt[1] - 10, w: p.w + 2, h: 20};
+        placed.push(rect);
+        el.attr('transform', 'translate(' + pt[0] + ',' + pt[1] + ')');
+        el.select('rect').attr('x', -p.w / 2).attr('y', -9);
+      });
+      badgeSel.each(function (l) {
+        var g = geo(l);
+        if (!g) {
+          return;
+        }
+        var pt = pointAt(g, 0.5);
+        var shift = mids[l.id] ? mids[l.id] / 2 + 10 : 0;
+        d3.select(this).attr('transform', 'translate(' + (pt[0] + shift) + ',' + pt[1] + ')');
+      });
+    }
+    placeOverlays();
+
+    function updateLinks(touching) {
+      lineSel.filter(touching).attr('d', function (l) { return pathOf(geo(l)); });
+      hitSel.filter(touching).attr('d', function (l) { return pathOf(geo(l)); });
+      placeOverlays();
+    }
+
+    // Drag: the position store is updated, so nothing ever snaps back.
+    nodeSel.call(d3.drag()
+      .container(function () { return layer.node(); })
+      .clickDistance(4)
+      .on('drag', function (event, n) {
+        // Raise on the first movement, not on 'start' (= mousedown): moving
+        // the element in the DOM between mousedown and mouseup makes the
+        // browser drop the click, so cards would never open.
+        if (!this.classList.contains('nl-dragging')) {
+          d3.select(this).raise().classed('nl-dragging', true);
+        }
+        var p = R.positions[n.id];
+        p[0] += event.dx;
+        p[1] += event.dy;
+        R.manual[n.id] = [p[0], p[1]];
+        d3.select(this).attr('transform', nodeTransform(n, dims));
+        updateLinks(function (l) { return l.source === n.id || l.target === n.id; });
+      })
+      .on('end', function () {
+        d3.select(this).classed('nl-dragging', false);
+        if (state.savePositions) {
+          NL.savePositionsDebounced(data.view || 'physical', R.manual);
+        }
+      }));
+
+    function activate(event, n) {
+      if (n.kind === 'group') {
+        NL.popover.close();
+        state.expandedGroups.add(n.id);
+        NL.rerender();
+        return;
+      }
+      openCard(n.card, event);
+    }
+    nodeSel.on('click', function (event, n) {
+      event.stopPropagation();
+      activate(event, n);
+    });
+    // Keyboard: Tab moves between devices, Enter/Space opens the card.
+    nodeSel
+      .attr('tabindex', 0)
+      .attr('role', 'button')
+      .attr('aria-label', function (n) { return n.label; })
+      .on('keydown', function (event, n) {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          var r = this.getBoundingClientRect();
+          activate({clientX: r.right, clientY: r.top}, n);
+          // The redraw replaced the element: keep keyboard focus on it.
+          var again = R.layer.select('g.node[data-id="' + CSS.escape(n.id) + '"]').node();
+          if (again) {
+            again.focus({preventScroll: true});
+          }
+        }
+      });
+
+    // Hover: emphasize the node's links.
+    nodeSel.on('mouseenter', function (event, n) {
+      if (selectedVid !== null) {
+        return;  // keep the VLAN colors readable
+      }
+      lineSel.classed('nl-emph', function (l) { return l.source === n.id || l.target === n.id; });
+    }).on('mouseleave', function () {
+      lineSel.classed('nl-emph', false);
+    });
+
+    if (R.needFit) {
+      fit(false);
+    }
+  }
+
+  function nodeTransform(n, dims) {
+    var p = R.positions[n.id] || [0, 0];
+    return 'translate(' + (p[0] - dims[n.id].w / 2) + ',' + (p[1] - dims[n.id].h / 2) + ')';
+  }
+
+  function openCard(cardId, event) {
+    var card = cardId && R.data && R.data.cards ? R.data.cards[cardId] : null;
+    if (!card) {
+      return;
+    }
+    R.selected = cardId;
+    NL.rerender();
+    NL.popover.open(card, event, function () {
+      if (R.selected) {
+        R.selected = null;
+        NL.rerender();
+      }
     });
   }
 
-  NL.physical = {render: render};
+  // --- zoom helpers ------------------------------------------------------------
+  function extent() {
+    if (!R.current) {
+      return null;
+    }
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    R.current.graph.nodes.forEach(function (n) {
+      var p = R.positions[n.id], d = R.current.dims[n.id];
+      if (!p || !d) {
+        return;
+      }
+      minX = Math.min(minX, p[0] - d.w / 2);
+      minY = Math.min(minY, p[1] - d.h / 2);
+      maxX = Math.max(maxX, p[0] + d.w / 2);
+      maxY = Math.max(maxY, p[1] + d.h / 2);
+    });
+    if (minX === Infinity) {
+      return null;
+    }
+    // Links can reach outside the boxes (arcs over a row): include them.
+    try {
+      var bb = R.layer.select('.nl-lines').node().getBBox();
+      if (bb.width || bb.height) {
+        minX = Math.min(minX, bb.x);
+        minY = Math.min(minY, bb.y);
+        maxX = Math.max(maxX, bb.x + bb.width);
+        maxY = Math.max(maxY, bb.y + bb.height);
+      }
+    } catch (e) { /* not rendered yet */ }
+    return {x: minX, y: minY, w: maxX - minX, h: maxY - minY};
+  }
+
+  // Fit the whole drawing into the canvas. Small drawings are not blown up
+  // beyond 1.25x (text stays at its designed size); huge ones shrink.
+  function fit(animate, full) {
+    if (!R.svg) {
+      return;
+    }
+    var box = R.svg.node().getBoundingClientRect();
+    var ext = extent();
+    if (!box.width || !box.height || !ext) {
+      R.needFit = true;  // hidden tab: fit when it becomes visible
+      return;
+    }
+    R.needFit = false;
+    R.userZoomed = false;
+    var pad = box.width < 600 ? 16 : 40;
+    var k = Math.min((box.width - 2 * pad) / Math.max(ext.w, 1),
+                     (box.height - 2 * pad) / Math.max(ext.h, 1), 1.25);
+    k = Math.max(k, 0.05);
+    var tx = box.width / 2 - (ext.x + ext.w / 2) * k;
+    var ty = box.height / 2 - (ext.y + ext.h / 2) * k;
+    // On a phone or tablet, a whole wide network shrinks to unreadable text. The
+    // automatic fit keeps text legible and shows the top (core) of the
+    // drawing; the Fit button (full=true) still shows everything.
+    var minK = box.width < 600 ? 0.5 : (box.width < 1000 ? 0.6 : 0);
+    if (!full && k < minK) {
+      k = minK;
+      tx = box.width / 2 - (ext.x + ext.w / 2) * k;
+      ty = ext.h * k + 2 * pad <= box.height ? box.height / 2 - (ext.y + ext.h / 2) * k : pad - ext.y * k;
+    }
+    var t = d3.zoomIdentity.translate(tx, ty).scale(k);
+    (animate ? R.svg.transition().duration(300) : R.svg).call(R.zoom.transform, t);
+  }
+
+  function zoomBy(factor) {
+    if (R.svg) {
+      R.userZoomed = true;
+      R.svg.transition().duration(200).call(R.zoom.scaleBy, factor);
+    }
+  }
+
+  // Center on a node or link and open its card (used by the findings list).
+  function focus(objectId) {
+    if (!R.data || !R.current) {
+      return false;
+    }
+    var data = R.data;
+    // A device hidden inside a collapsed group: expand the group first.
+    var node = (data.nodes || []).find(function (n) { return n.id === objectId; });
+    if (node && node.group && !NL.state.expandedGroups.has(node.group)) {
+      NL.state.expandedGroups.add(node.group);
+      NL.rerender();
+    }
+    var target = null, cardId = null;
+    if (R.positions[objectId] && R.current.nodeById[objectId]) {
+      target = R.positions[objectId];
+      cardId = R.current.nodeById[objectId].card;
+    } else {
+      var line = R.current.graph.lines.find(function (l) {
+        return l.id === objectId || l.card === objectId;
+      });
+      if (line) {
+        var g = lineGeometry(line, R.current.dims, R.current.offsets);
+        target = g ? pointAt(g, 0.5) : null;
+        cardId = line.card;
+      }
+    }
+    if (!target) {
+      return false;
+    }
+    var box = R.svg.node().getBoundingClientRect();
+    var k = Math.max(d3.zoomTransform(R.svg.node()).k, 0.9);
+    var t = d3.zoomIdentity.translate(box.width / 2 - target[0] * k, box.height / 2 - target[1] * k).scale(k);
+    R.userZoomed = true;
+    R.svg.transition().duration(350).call(R.zoom.transform, t);
+    R.selected = cardId;
+    NL.rerender();
+    var card = cardId && data.cards ? data.cards[cardId] : null;
+    if (card) {
+      var r = R.svg.node().getBoundingClientRect();
+      NL.popover.open(card, {clientX: r.left + box.width / 2 + 20, clientY: r.top + box.height / 2 + 20},
+        function () { R.selected = null; NL.rerender(); });
+    }
+    return true;
+  }
+
+  NL.fitButton = function () { fit(true, true); };
+  NL.physical = {
+    render: render,
+    resetLayout: resetLayout,
+    fit: fit,
+    zoomBy: zoomBy,
+    focus: focus,
+    manualPositions: function () { return R.manual; },
+    clearSelection: function () { R.selected = null; },
+    // test/debug helpers
+    _positions: function () { return R.positions; },
+    _geometry: {borderPoint: borderPoint, pointAt: pointAt}
+  };
 })(window.NetLens = window.NetLens || {});

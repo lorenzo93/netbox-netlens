@@ -8,7 +8,12 @@
       if (value === null || value === undefined || value === '') {
         return;
       }
-      search.set(key, value);
+      // Repeated params (multi-select filters) are arrays: send each value.
+      [].concat(value).forEach(function (v) {
+        if (v !== null && v !== undefined && v !== '') {
+          search.append(key, v);
+        }
+      });
     });
     return search.toString();
   }

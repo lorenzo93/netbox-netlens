@@ -12,20 +12,23 @@
       return null;
     }
     var clone = svg.cloneNode(true);
-    // Reset the zoom transform so the export shows the whole content.
+    // Export the whole drawing whatever the current zoom/pan: measure the
+    // zoom layer in its own (untransformed) coordinates and drop the transform.
+    var srcLayer = svg.querySelector('.zoom-layer');
+    var bbox = srcLayer ? srcLayer.getBBox() : svg.getBBox();
     var layer = clone.querySelector('.zoom-layer');
     if (layer) {
       layer.removeAttribute('transform');
     }
-    var bbox = svg.getBBox();
     var pad = 20;
     clone.setAttribute('viewBox', (bbox.x - pad) + ' ' + (bbox.y - pad) + ' ' +
                                   (bbox.width + 2 * pad) + ' ' + (bbox.height + 2 * pad));
     clone.setAttribute('width', bbox.width + 2 * pad);
     clone.setAttribute('height', bbox.height + 2 * pad);
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     // Inline computed styles so the file renders without our CSS (§9.9).
     var props = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'opacity',
-                 'font-size', 'font-family'];
+                 'font-size', 'font-family', 'font-weight'];
     var originals = svg.querySelectorAll('*');
     var clones = clone.querySelectorAll('*');
     for (var i = 0; i < originals.length && i < clones.length; i++) {
@@ -34,6 +37,8 @@
         clones[i].style.setProperty(prop, computed.getPropertyValue(prop));
       });
     }
+    // Invisible click targets and hover titles do not belong in a file.
+    clone.querySelectorAll('.nl-line-hit, title').forEach(function (el) { el.remove(); });
     return clone;
   }
 

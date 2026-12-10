@@ -57,6 +57,25 @@
     }, 1000);
   };
 
+  // Compact interface names for the link pills (prototype: Ethernet49 -> Et49).
+  var IF_ABBREV = [
+    [/^HundredGigabitEthernet/i, 'Hu'], [/^HundredGigE/i, 'Hu'],
+    [/^FortyGigabitEthernet/i, 'Fo'], [/^FortyGigE/i, 'Fo'],
+    [/^TwentyFiveGigE/i, 'Twe'], [/^TwentyFiveGigabitEthernet/i, 'Twe'],
+    [/^TenGigabitEthernet/i, 'Te'], [/^TenGigE/i, 'Te'],
+    [/^GigabitEthernet/i, 'Gi'], [/^FastEthernet/i, 'Fa'],
+    [/^Ethernet/i, 'Et'], [/^Port-channel/i, 'Po'], [/^Bundle-Ether/i, 'BE']
+  ];
+  NL.shortIfName = function (name) {
+    var text = String(name || '');
+    for (var i = 0; i < IF_ABBREV.length; i++) {
+      if (IF_ABBREV[i][0].test(text)) {
+        return text.replace(IF_ABBREV[i][0], IF_ABBREV[i][1]);
+      }
+    }
+    return text;
+  };
+
   NL.getCookie = function (name) {
     var match = document.cookie.match(new RegExp('(^| )' + name + '=([^;]+)'));
     return match ? decodeURIComponent(match[2]) : null;

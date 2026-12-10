@@ -1,45 +1,418 @@
+/* NetLens — prototype look: rounded node boxes tinted by tier, pills on
+   links, amber "!" badges, floating detail card. Light and dark palettes are
+   explicit per NetBox theme (data-bs-theme), so exports inline real colors. */
 :root {
-  --nl-bg: transparent;
   --nl-text: #1f2937;
-  --nl-muted: #9ca3af;
-  --nl-line: #94a3b8;
-  --nl-planned: #f59e0b;
-  --nl-warn: #f59e0b;
-  --nl-dim-opacity: 0.15;
-  /* Node-box palettes (prototype: purple for core, teal for access, gray for
-     end devices), light-dark pairs so the browser picks per theme. */
-  --nl-purple-fill: light-dark(#eeedfe, #3c3489);
-  --nl-purple-stroke: light-dark(#534ab7, #afa9ec);
-  --nl-teal-fill: light-dark(#e1f5ee, #085041);
-  --nl-teal-stroke: light-dark(#0f6e56, #5dcaa5);
-  --nl-gray-fill: light-dark(#f1efe8, #444441);
-  --nl-gray-stroke: light-dark(#5f5e5a, #b4b2a9);
-  /* Popover tooltip (prototype .pop) */
-  --nl-pop-bg: light-dark(#ffffff, #2b2b33);
-  --nl-pop-border: light-dark(#c7c9cc, #4b4b55);
+  --nl-muted: #6b7280;
+  --nl-border: #d9dce1;
+  --nl-canvas-bg: #fbfbfa;
+  --nl-canvas-dot: #e4e5e7;
+  --nl-line: #8a8f98;
+  --nl-lag: #7f77dd;
+  --nl-planned: #ba7517;
+  --nl-accent: #2f6fde;
+  --nl-warn: #ef9f27;
+  --nl-warn-ink: #ffffff;
+  --nl-warn-text: #8a5300;
+  --nl-warn-bg: #fdf3e1;
+  --nl-ok-text: #0f6e56;
+  --nl-ok-bg: #e1f5ee;
+  --nl-purple-fill: #eeedfe;
+  --nl-purple-stroke: #534ab7;
+  --nl-teal-fill: #e1f5ee;
+  --nl-teal-stroke: #0f6e56;
+  --nl-gray-fill: #f1efe8;
+  --nl-gray-stroke: #5f5e5a;
+  --nl-pop-bg: #ffffff;
+  --nl-pop-border: #c7c9cc;
 }
 
 [data-bs-theme="dark"] {
   --nl-text: #e5e7eb;
-  --nl-muted: #6b7280;
-  --nl-line: #64748b;
+  --nl-muted: #9aa1ac;
+  --nl-border: #2f3a48;
+  --nl-canvas-bg: #121a24;
+  --nl-canvas-dot: #1f2a37;
+  --nl-line: #7c8594;
+  --nl-lag: #9f98ee;
+  --nl-planned: #e0a040;
+  --nl-accent: #6ea2ff;
+  --nl-warn: #ef9f27;
+  --nl-warn-ink: #1f2937;
+  --nl-warn-text: #f3c36b;
+  --nl-warn-bg: rgb(239 159 39 / 0.14);
+  --nl-ok-text: #5dcaa5;
+  --nl-ok-bg: rgb(93 202 165 / 0.14);
+  --nl-purple-fill: #2e2870;
+  --nl-purple-stroke: #afa9ec;
+  --nl-teal-fill: #083f35;
+  --nl-teal-stroke: #5dcaa5;
+  --nl-gray-fill: #33332f;
+  --nl-gray-stroke: #b4b2a9;
+  --nl-pop-bg: #1e2733;
+  --nl-pop-border: #3b4757;
 }
 
-/* Positioning context for the popover (the prototype's #wrap{position:relative}). */
+/* --- toolbar --------------------------------------------------------------- */
+
+.nl-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.nl-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nl-chips[hidden] {
+  display: none;
+}
+
+.nl-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.nl-spacer {
+  flex: 1 1 auto;
+}
+
+.nl-controls .btn .badge {
+  margin-left: 2px;
+}
+
+.nl-menu {
+  min-width: 200px;
+}
+
+/* VLAN chips (prototype .chip): dot + VID + name; the selected one is filled. */
+.nl-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--nl-pop-border);
+  background: transparent;
+  color: var(--nl-text);
+  border-radius: 999px;
+  padding: 3px 11px;
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.nl-chip:hover {
+  background: color-mix(in srgb, var(--nl-chip-color, var(--nl-text)) 8%, transparent);
+}
+
+.nl-chip.nl-chip-on {
+  background: color-mix(in srgb, var(--nl-chip-color, var(--nl-text)) 18%, transparent);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--nl-chip-color, var(--nl-text));
+}
+
+.nl-chip:not([data-vid]).nl-chip-on {
+  background: var(--nl-text);
+  color: var(--nl-pop-bg);
+  border-color: var(--nl-text);
+  box-shadow: none;
+}
+
+.nl-chip-name {
+  color: var(--nl-muted);
+  font-weight: 400;
+}
+
+.nl-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+
+/* --- canvas ---------------------------------------------------------------- */
+
 .nl-wrap {
   position: relative;
+  border: 1px solid var(--nl-border);
+  border-radius: 10px;
+  overflow: hidden;
+  background-color: var(--nl-canvas-bg);
+  background-image: radial-gradient(var(--nl-canvas-dot) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+#netlens-canvas {
+  height: calc(100vh - 260px);
+  min-height: 360px;
+  touch-action: none;
 }
 
 #netlens-canvas svg {
-  background: var(--nl-bg);
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-/* --- Popover tooltip (prototype's .pop) --------------------------------- */
+#netlens-canvas svg:active {
+  cursor: grabbing;
+}
+
+.nl-message {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 24px;
+  text-align: center;
+  color: var(--nl-muted);
+  font-size: 14px;
+}
+
+.nl-message-error {
+  color: var(--bs-danger, #c0392b);
+}
+
+.nl-message-loading::before {
+  content: "";
+  width: 22px;
+  height: 22px;
+  margin-bottom: 10px;
+  border: 2px solid var(--nl-border);
+  border-top-color: var(--nl-accent);
+  border-radius: 50%;
+  animation: nl-spin 0.8s linear infinite;
+}
+
+@keyframes nl-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* On-canvas zoom controls (bottom right). */
+.nl-zoom {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--nl-border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--nl-pop-bg);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.08);
+}
+
+.nl-zoom button {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  background: transparent;
+  color: var(--nl-text);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.nl-zoom button + button {
+  border-top: 1px solid var(--nl-border);
+}
+
+.nl-zoom button:hover {
+  background: color-mix(in srgb, var(--nl-text) 8%, transparent);
+}
+
+.nl-toast {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  background: var(--nl-pop-bg);
+  border: 1px solid var(--nl-pop-border);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.12);
+}
+
+.nl-toast[hidden] {
+  display: none;
+}
+
+.nl-toast-error {
+  color: var(--bs-danger, #c0392b);
+}
+
+/* --- drawing --------------------------------------------------------------- */
+
+.nl-node {
+  cursor: pointer;
+}
+
+.nl-node rect {
+  stroke-width: 1;
+  transition: stroke-width 0.1s;
+}
+
+.nl-node:hover rect {
+  stroke-width: 1.75;
+}
+
+.nl-node.nl-selected rect {
+  stroke-width: 2.5;
+}
+
+.nl-node.nl-dragging {
+  cursor: grabbing;
+}
+
+.nl-node-label {
+  fill: var(--nl-text);
+}
+
+.nl-node-sublabel {
+  font-size: 11px;
+  fill: var(--nl-muted);
+  font-family: var(--bs-font-monospace, ui-monospace, monospace);
+}
+
+/* Node boxes tinted by tier: 0/1 purple, 2 teal, 3 gray (prototype CLS).
+   The icon takes the tier's stroke color so it reads in both themes. */
+.nl-node.nl-kind-0 rect, .nl-node.nl-kind-1 rect {
+  fill: var(--nl-purple-fill);
+  stroke: var(--nl-purple-stroke);
+}
+
+.nl-node.nl-kind-0 .nl-node-icon, .nl-node.nl-kind-1 .nl-node-icon {
+  fill: var(--nl-purple-stroke);
+}
+
+.nl-node.nl-kind-2 rect {
+  fill: var(--nl-teal-fill);
+  stroke: var(--nl-teal-stroke);
+}
+
+.nl-node.nl-kind-2 .nl-node-icon {
+  fill: var(--nl-teal-stroke);
+}
+
+.nl-node.nl-kind-3 rect {
+  fill: var(--nl-gray-fill);
+  stroke: var(--nl-gray-stroke);
+}
+
+.nl-node.nl-kind-3 .nl-node-icon {
+  fill: var(--nl-gray-stroke);
+}
+
+.nl-group-plus {
+  font-size: 16px;
+  font-weight: 600;
+  fill: var(--nl-gray-stroke);
+}
+
+.nl-line {
+  pointer-events: none;
+  transition: opacity 0.15s;
+}
+
+.nl-line.nl-emph {
+  stroke: var(--nl-accent);
+}
+
+.nl-line-hit {
+  cursor: pointer;
+}
+
+/* Interface-name pills on links (prototype .box/.ts pills). */
+.nl-pill {
+  cursor: pointer;
+}
+
+.nl-pill text {
+  font-size: 11px;
+  fill: var(--nl-text);
+}
+
+.nl-pill .nl-pill-bg {
+  fill: var(--nl-pop-bg);
+  stroke: var(--nl-pop-border);
+  stroke-width: 0.75;
+}
+
+/* Warning badge on links with warnings (prototype's amber "!" circle). */
+.nl-warn-badge {
+  cursor: pointer;
+}
+
+.nl-warn-circle {
+  fill: var(--nl-warn);
+  stroke: var(--nl-pop-bg);
+  stroke-width: 1.5;
+}
+
+.nl-warn-text {
+  font-size: 12px;
+  font-weight: 700;
+  fill: var(--nl-warn-ink);
+}
+
+/* --- legend ---------------------------------------------------------------- */
+
+.nl-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding-top: 6px;
+  font-size: 12px;
+  color: var(--nl-muted);
+}
+
+.nl-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nl-legend-line { stroke: var(--nl-line); stroke-width: 2; }
+.nl-legend-lag { stroke: var(--nl-lag); stroke-width: 4; }
+.nl-legend-planned { stroke: var(--nl-planned); stroke-width: 2; stroke-dasharray: 5 3; }
+
+.nl-legend-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--nl-warn);
+  color: var(--nl-warn-ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.nl-legend-help {
+  margin-left: auto;
+}
+
+/* --- popover (prototype .pop) ---------------------------------------------- */
 
 .nl-pop {
   position: absolute;
   width: 320px;
+  overflow: auto;
   background: var(--nl-pop-bg);
+  color: var(--nl-text);
   border: 0.5px solid var(--nl-pop-border);
   border-radius: 12px;
   padding: 12px 14px;
@@ -56,23 +429,24 @@
 .nl-pop-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
 }
 
 .nl-pop-title {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .nl-pop-close {
+  margin-left: auto;
   border: 0;
   background: transparent;
   color: var(--nl-muted);
-  font-size: 16px;
+  font-size: 20px;
   line-height: 1;
   padding: 0 2px;
   cursor: pointer;
@@ -85,7 +459,54 @@
 .nl-pop-sub {
   color: var(--nl-muted);
   font-size: 12px;
-  margin-bottom: 4px;
+  margin-bottom: 10px;
+}
+
+.nl-badge {
+  flex: none;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.nl-badge[hidden] {
+  display: none;
+}
+
+.nl-badge-ok {
+  background: var(--nl-ok-bg);
+  color: var(--nl-ok-text);
+}
+
+.nl-badge-warn {
+  background: var(--nl-warn-bg);
+  color: var(--nl-warn-text);
+}
+
+.nl-kv {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 4px 10px;
+}
+
+.nl-kv-k {
+  color: var(--nl-muted);
+}
+
+.nl-kv-v {
+  overflow-wrap: anywhere;
+}
+
+.nl-vlan-dots {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.nl-vlan-dot-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .nl-pop table {
@@ -109,6 +530,10 @@
   color: var(--nl-muted);
 }
 
+.nl-pop .nl-mono td {
+  font-family: var(--bs-font-monospace, ui-monospace, monospace);
+}
+
 .nl-pop-sec {
   margin: 12px 0 4px;
   color: var(--nl-muted);
@@ -119,100 +544,131 @@
   margin-top: 10px;
   padding: 8px 10px;
   border-radius: 6px;
-  background: rgb(245 158 11 / 0.12);
-  color: var(--nl-warn);
+  background: var(--nl-warn-bg);
+  color: var(--nl-warn-text);
   font-size: 12px;
 }
 
 .nl-pop-link {
-  margin: 8px 0 0;
+  margin: 10px 0 0;
   font-size: 12px;
 }
 
-.nl-node-label {
-  font-size: 14px;
-  font-weight: 500;
-  fill: var(--nl-text);
+/* Findings list inside the popover. */
+.nl-finding-group {
+  border-top: 0.5px solid var(--nl-pop-border);
+  padding: 4px 0;
 }
 
-.nl-node-sublabel {
-  font-size: 12px;
-  fill: var(--nl-muted);
-}
-
-/* Node boxes tinted by kind: tier 0/1 purple, tier 2 teal, tier 3 gray
-   (prototype CLS). The MDI icon keeps the tier color (d.color). */
-.nl-node.nl-kind-0 rect, .nl-node.nl-kind-1 rect {
-  fill: var(--nl-purple-fill);
-  stroke: var(--nl-purple-stroke);
-}
-
-.nl-node.nl-kind-2 rect {
-  fill: var(--nl-teal-fill);
-  stroke: var(--nl-teal-stroke);
-}
-
-.nl-node.nl-kind-3 rect {
-  fill: var(--nl-gray-fill);
-  stroke: var(--nl-gray-stroke);
-}
-
-.nl-line-label {
-  font-size: 10px;
-  fill: var(--nl-muted);
-}
-
-/* Interface-name pills on links (prototype rPhys .box/.ts pills). */
-.nl-pill text {
-  font-size: 11px;
-  fill: var(--nl-text);
-}
-
-.nl-pill .nl-pill-bg {
-  fill: var(--nl-pop-bg);
-  stroke: var(--nl-pop-border);
-  stroke-width: 0.5;
-}
-
-/* Warning badge on links with warnings (prototype's amber "!" circle). */
-.nl-warn-circle {
-  fill: var(--nl-warn);
-  stroke: var(--nl-warn);
-}
-
-.nl-warn-text {
-  font-size: 13px;
+.nl-finding-group summary {
+  display: flex;
+  justify-content: space-between;
+  cursor: pointer;
   font-weight: 600;
-  fill: light-dark(#ffffff, #1f2937);
+  padding: 2px 0;
 }
 
-/* VLAN chip buttons (prototype .chip): the selected one is highlighted. */
-.nl-chip {
-  border-radius: 999px;
-  padding: 4px 12px;
-  font-size: 13px;
+.nl-finding-count {
+  color: var(--nl-muted);
+  font-weight: 400;
 }
 
-.nl-chip.nl-chip-on {
-  background: var(--nl-text);
-  color: var(--nl-pop-bg);
-  border-color: var(--nl-text);
-}
-
-.node {
+.nl-finding {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--nl-text);
+  font-size: 12px;
+  padding: 3px 6px;
+  border-radius: 4px;
   cursor: pointer;
 }
 
-.nl-line {
-  cursor: pointer;
+.nl-finding:hover {
+  background: var(--nl-warn-bg);
 }
 
-@keyframes nl-pulse {
-  0% { opacity: 1; }
-  50% { opacity: 0.4; }
-  100% { opacity: 1; }
+/* --- small screens ----------------------------------------------------------- */
+
+@media (max-width: 767.98px) {
+  .nl-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: thin;
+  }
+  .nl-chip-name {
+    display: none;
+  }
+  .nl-controls {
+    gap: 6px 10px;
+  }
+  .nl-spacer {
+    display: none;
+  }
+  .nl-legend-help {
+    margin-left: 0;
+  }
 }
 
-.nl-highlight {
-  animation: nl-pulse 0.6s ease-in-out 2;
+@media (max-width: 575.98px) {
+  .nl-legend-help {
+    display: none;
+  }
+}
+
+/* Level of detail: hide interface pills when zoomed out too far to read. */
+.nl-lod-low .nl-pill {
+  display: none;
+}
+
+/* Find-device box in the toolbar. */
+.nl-find {
+  position: relative;
+  width: 200px;
+}
+
+.nl-find .mdi {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--nl-muted);
+  pointer-events: none;
+}
+
+.nl-find input {
+  padding-left: 28px;
+}
+
+@media (max-width: 767.98px) {
+  .nl-find {
+    width: 100%;
+    order: -1;
+  }
+}
+
+@media (min-width: 768px) and (max-width: 1199.98px) {
+  .nl-find {
+    width: 150px;
+  }
+}
+
+/* Tablet widths: icon-only toolbar buttons keep the controls on one row. */
+@media (min-width: 768px) and (max-width: 1199.98px) {
+  .nl-btn-text {
+    display: none;
+  }
+}
+
+/* Keyboard focus ring on node boxes. */
+.nl-node:focus {
+  outline: none;
+}
+
+.nl-node:focus-visible rect {
+  stroke: var(--nl-accent);
+  stroke-width: 2.5;
 }

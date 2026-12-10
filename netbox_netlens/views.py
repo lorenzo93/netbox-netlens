@@ -8,6 +8,7 @@ from django.views import View
 from dcim.forms.filtersets import DeviceFilterForm
 
 from netbox_netlens.forms import OptionsForm
+from netbox_netlens.graph import OPTION_PARAMS, RESERVED
 from netbox_netlens.graph.options import resolve
 from netbox_netlens.settings import get_setting
 
@@ -22,12 +23,16 @@ class TopologyView(PermissionRequiredMixin, View):
         config = {
             'api': {
                 'graph': '/api/plugins/netlens/graph/',
+                'layouts': '/api/plugins/netlens/layouts/',
+                'preferences': '/api/plugins/netlens/preferences/',
             },
+            'reserved': sorted(RESERVED),
+            'option_params': list(OPTION_PARAMS),
             'warn_threshold': get_setting('warn_threshold'),
             'save_positions': bool(getattr(request.user, 'config', None) and
                                    request.user.config.get('plugins.netlens.save_positions')),
             'strings': {
-                'empty_scope': _('Apply a filter to draw the network.'),
+                'empty_scope': _('Choose a site, role or other filter, then press Apply to draw the network.'),
                 'confirm_large': _('This will draw {n} devices. Continue?'),
                 'loading': _('Loading…'),
                 'error': _('Failed to load the topology.'),
@@ -42,6 +47,15 @@ class TopologyView(PermissionRequiredMixin, View):
                 'vlan': _('VLAN'), 'iface_names': _('Interface names'),
                 'ips': _('IP addresses'),
                 'open_in_netbox': _('Open in NetBox'),
+                'open_filters': _('Open filters'),
+                'cancelled': _('Drawing cancelled. Narrow the filters and apply again.'),
+                'expand_group': _('click to expand'),
+                'findings_hint': _('Click a finding to show it on the drawing.'),
+                'not_drawn': _('That object is not part of the drawing.'),
+                'not_found': _('No device with that name in the drawing.'),
+                'positions_saved': _('Positions will be saved for your user.'),
+                'defaults_saved': _('Display options saved as your defaults.'),
+                'save_failed': _('Could not save. Check your permissions.'),
             },
         }
         return render(request, 'netbox_netlens/topology.html', {

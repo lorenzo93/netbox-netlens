@@ -52,46 +52,86 @@
     </form>
   </div>
   <div class="tab-pane fade" id="netlens-pane-drawing" role="tabpanel">
-    <div class="d-flex flex-wrap gap-2 mb-2" id="netlens-toolbar">
-      <span id="netlens-vlan-chips"></span>
-      <div class="form-check form-switch">
-        <input class="form-check-input" type="checkbox" id="netlens-if-names" checked>
-        <label class="form-check-label" for="netlens-if-names">{% trans "Interface names" %}</label>
-      </div>
-      <div class="form-check form-switch">
-        <input class="form-check-input" type="checkbox" id="netlens-ips">
-        <label class="form-check-label" for="netlens-ips">{% trans "IP addresses" %}</label>
-      </div>
-      <div class="form-check form-switch">
-        <input class="form-check-input" type="checkbox" id="netlens-save-positions">
-        <label class="form-check-label" for="netlens-save-positions">{% trans "Save positions" %}</label>
-      </div>
-      <button type="button" class="btn btn-sm btn-outline-secondary" id="netlens-reset-positions">{% trans "Reset positions" %}</button>
-      <button type="button" class="btn btn-outline-warning" id="netlens-findings" hidden>
-        <span class="badge text-bg-warning">!</span> {% trans "Findings" %}
-      </button>
-      <div class="dropdown">
-        <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
-          {% trans "Export" %}
+    <div class="nl-toolbar" id="netlens-toolbar">
+      <div class="nl-chips" id="netlens-vlan-chips" role="group" aria-label="{% trans "VLANs" %}"></div>
+      <div class="nl-controls">
+        <div class="form-check form-switch mb-0">
+          <input class="form-check-input" type="checkbox" id="netlens-if-names" checked>
+          <label class="form-check-label" for="netlens-if-names">{% trans "Interface names" %}</label>
+        </div>
+        <div class="form-check form-switch mb-0">
+          <input class="form-check-input" type="checkbox" id="netlens-ips">
+          <label class="form-check-label" for="netlens-ips">{% trans "IP addresses" %}</label>
+        </div>
+        <span class="nl-spacer"></span>
+        <div class="nl-find">
+          <i class="mdi mdi-magnify" aria-hidden="true"></i>
+          <input type="search" class="form-control form-control-sm" id="netlens-find" list="netlens-find-list"
+                 placeholder="{% trans "Find device" %}" aria-label="{% trans "Find device" %}" autocomplete="off">
+          <datalist id="netlens-find-list"></datalist>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline-secondary" id="netlens-collapse-groups" hidden>
+          <i class="mdi mdi-arrow-collapse-vertical" aria-hidden="true"></i> {% trans "Collapse groups" %}
+          <span class="badge text-bg-secondary nl-count">0</span>
         </button>
-        <ul class="dropdown-menu">
-          <li><a class="dropdown-item" href="#" id="netlens-export-svg">{% trans "SVG" %}</a></li>
-          <li><a class="dropdown-item" href="#" id="netlens-export-png">{% trans "PNG" %}</a></li>
-          <li><a class="dropdown-item" href="#" id="netlens-export-pdf">{% trans "PDF" %}</a></li>
-        </ul>
+        <button type="button" class="btn btn-sm btn-outline-warning" id="netlens-findings" title="{% trans "Findings" %}" hidden>
+          <i class="mdi mdi-alert-outline" aria-hidden="true"></i> <span class="nl-btn-text">{% trans "Findings" %}</span>
+          <span class="badge text-bg-warning nl-count">0</span>
+        </button>
+        <div class="dropdown">
+          <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" id="netlens-layout-menu"
+                  data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false" title="{% trans "Layout" %}">
+            <i class="mdi mdi-vector-arrange-above" aria-hidden="true"></i> <span class="nl-btn-text">{% trans "Layout" %}</span>
+          </button>
+          <div class="dropdown-menu dropdown-menu-end p-2 nl-menu">
+            <div class="form-check form-switch mb-2">
+              <input class="form-check-input" type="checkbox" id="netlens-save-positions">
+              <label class="form-check-label" for="netlens-save-positions">{% trans "Save positions" %}</label>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-secondary w-100" id="netlens-reset-positions">
+              <i class="mdi mdi-restore" aria-hidden="true"></i> {% trans "Reset positions" %}
+            </button>
+          </div>
+        </div>
+        <div class="dropdown">
+          <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" id="netlens-export-menu"
+                  data-bs-toggle="dropdown" aria-expanded="false" title="{% trans "Export" %}">
+            <i class="mdi mdi-download" aria-hidden="true"></i> <span class="nl-btn-text">{% trans "Export" %}</span>
+          </button>
+          <ul class="dropdown-menu dropdown-menu-end">
+            <li><a class="dropdown-item" href="#" id="netlens-export-svg">{% trans "SVG" %}</a></li>
+            <li><a class="dropdown-item" href="#" id="netlens-export-png">{% trans "PNG" %}</a></li>
+            <li><a class="dropdown-item" href="#" id="netlens-export-pdf">{% trans "PDF" %}</a></li>
+          </ul>
+        </div>
       </div>
-      <button type="button" class="btn btn-outline-secondary" id="netlens-fit">{% trans "Fit" %}</button>
     </div>
     <div class="nl-wrap">
-      <div id="netlens-canvas" style="height: calc(100vh - 220px)"></div>
-      <div class="nl-pop" id="netlens-pop" role="dialog" aria-label="{% trans "Details" %}" hidden>
+      <div id="netlens-canvas"></div>
+      <div class="nl-zoom" role="group" aria-label="{% trans "Zoom" %}">
+        <button type="button" id="netlens-zoom-in" title="{% trans "Zoom in" %}" aria-label="{% trans "Zoom in" %}">+</button>
+        <button type="button" id="netlens-zoom-out" title="{% trans "Zoom out" %}" aria-label="{% trans "Zoom out" %}">&minus;</button>
+        <button type="button" id="netlens-fit" title="{% trans "Fit to screen" %}" aria-label="{% trans "Fit to screen" %}">
+          <i class="mdi mdi-fit-to-screen-outline" aria-hidden="true"></i>
+        </button>
+      </div>
+      <div class="nl-toast" id="netlens-toast" role="status" hidden></div>
+      <div class="nl-pop" id="netlens-pop" role="dialog" aria-labelledby="netlens-pop-title" hidden>
         <div class="nl-pop-head">
           <span class="nl-pop-title" id="netlens-pop-title"></span>
+          <span class="nl-badge" id="netlens-pop-status" hidden></span>
           <button type="button" class="nl-pop-close" id="netlens-pop-close" aria-label="{% trans "Close" %}">&times;</button>
         </div>
         <div class="nl-pop-sub" id="netlens-pop-sub"></div>
         <div class="nl-pop-body" id="netlens-pop-body"></div>
       </div>
+    </div>
+    <div class="nl-legend">
+      <span><svg width="26" height="8" aria-hidden="true"><line x1="1" y1="4" x2="25" y2="4" class="nl-legend-line"/></svg>{% trans "cable (thicker = faster)" %}</span>
+      <span><svg width="26" height="8" aria-hidden="true"><line x1="1" y1="4" x2="25" y2="4" class="nl-legend-lag"/></svg>{% trans "LAG" %}</span>
+      <span><svg width="26" height="8" aria-hidden="true"><line x1="1" y1="4" x2="25" y2="4" class="nl-legend-planned"/></svg>{% trans "planned" %}</span>
+      <span><span class="nl-legend-badge">!</span>{% trans "check warning" %}</span>
+      <span class="nl-legend-help">{% trans "Click anything for details · drag boxes to arrange · scroll or pinch to zoom" %}</span>
     </div>
   </div>
 </div>
@@ -106,7 +146,6 @@
 <script src="{% static 'netbox_netlens/js/util.js' %}"></script>
 <script src="{% static 'netbox_netlens/js/icons.js' %}"></script>
 <script src="{% static 'netbox_netlens/js/api.js' %}"></script>
-<script src="{% static 'netbox_netlens/js/cards.js' %}"></script>
 <script src="{% static 'netbox_netlens/js/popover.js' %}"></script>
 <script src="{% static 'netbox_netlens/js/physical.js' %}"></script>
 <script src="{% static 'netbox_netlens/js/export.js' %}"></script>

@@ -10,28 +10,59 @@
     expandedGroups: new Set()
   };
 
+  // Params that are not device filters (mirror of graph.RESERVED on the server
+  // plus the client-only `vlan` chip selection). Kept in the page config.
+  function reservedParams() {
+    var list = (NL.CONFIG && NL.CONFIG.reserved) || [];
+    var set = {vlan: true};
+    list.forEach(function (k) { set[k] = true; });
+    return set;
+  }
+
   function csrfToken() {
     // NetBox's base template sets window.CSRF_TOKEN (the csrftoken cookie is
     // HttpOnly, so it is not readable from JS).
     return window.CSRF_TOKEN || '';
   }
 
-  NL.savePositionsDebounced = NL.debounce(function (view, positions) {
-    fetch('/api/plugins/netlens/layouts/' + view + '/', {
-      method: 'PUT',
+  function api(method, url, body) {
+    var headers = {'Accept': 'application/json', 'X-CSRFToken': csrfToken()};
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
+    return fetch(url, {
+      method: method,
       credentials: 'same-origin',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        'X-CSRFToken': csrfToken()
-      },
-      body: JSON.stringify({positions: positions})
-    }).catch(function () { /* ignore; positions stay local */ });
-  }, 1000);
+      headers: headers,
+      body: body === undefined ? undefined : JSON.stringify(body)
+    }).then(function (response) {
+      if (!response.ok) {
+        throw new Error(response.status + ' ' + response.statusText);
+      }
+      return response;
+    });
+  }
+
+  function toast(message, kind) {
+    var host = document.getElementById('netlens-toast');
+    if (!host) {
+      return;
+    }
+    host.textContent = message;
+    host.className = 'nl-toast nl-toast-' + (kind || 'ok');
+    host.hidden = false;
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(function () { host.hidden = true; }, 2500);
+  }
+  NL.toast = toast;
+
+  NL.savePositionsDebounced = NL.debounce(function (view, positions) {
+    api('PUT', NL.CONFIG.api.layouts + view + '/', {positions: positions})
+      .catch(function () { toast(NL.CONFIG.strings.save_failed, 'error'); });
+  }, 800);
 
   function urlParams() {
-    var params = new URLSearchParams(window.location.search);
-    return params;
+    return new URLSearchParams(window.location.search);
   }
 
   function syncUrl() {
@@ -41,239 +72,427 @@
     } else {
       params.delete('vlan');
     }
-    var url = window.location.pathname + '?' + params.toString();
-    window.history.replaceState(null, '', url);
+    window.history.replaceState(null, '', window.location.pathname + '?' + params.toString());
   }
 
-  function renderToolbar(data) {
-    // VLAN chips (prototype style: "All VLANs" + one per VLAN). Clicking a chip
-    // highlights the links that carry it and dims the rest; clicking it again
-    // (or "All VLANs") clears the selection.
+  function hasScope(params) {
+    var reserved = reservedParams();
+    var found = false;
+    params.forEach(function (value, key) {
+      if (!reserved[key] && value !== '') {
+        found = true;
+      }
+    });
+    return found;
+  }
+
+  // --- canvas messages (empty scope, loading, errors, no results) ----------
+  function showMessage(text, kind) {
+    var container = document.getElementById('netlens-canvas');
+    if (!container) {
+      return;
+    }
+    container.textContent = '';
+    var box = NL.el('div', {class: 'nl-message nl-message-' + (kind || 'info')});
+    box.appendChild(NL.el('div', {text: text}));
+    if (kind === 'empty') {
+      var btn = NL.el('button', {type: 'button', class: 'btn btn-sm btn-primary mt-2',
+                                 text: NL.CONFIG.strings.open_filters});
+      btn.addEventListener('click', function () { NL.NL_TABS.show('filters'); });
+      box.appendChild(btn);
+    }
+    container.appendChild(box);
+  }
+
+  // --- toolbar -------------------------------------------------------------
+  function renderChips(data) {
     var chips = document.getElementById('netlens-vlan-chips');
-    if (chips) {
-      chips.textContent = '';
-      var allChip = NL.el('button', {
-        type: 'button',
-        class: 'btn btn-sm btn-outline-secondary me-1 nl-chip',
-        text: NL.CONFIG.strings.all_vlans || 'All VLANs'
+    if (!chips) {
+      return;
+    }
+    chips.textContent = '';
+    var vlans = data.vlans || [];
+    chips.hidden = vlans.length === 0;
+    var allChip = NL.el('button', {
+      type: 'button', class: 'nl-chip', text: NL.CONFIG.strings.all_vlans || 'All VLANs'
+    });
+    allChip.addEventListener('click', function () {
+      NL.state.selectedVlan = null;
+      syncUrl();
+      render();
+    });
+    chips.appendChild(allChip);
+    vlans.forEach(function (vlan) {
+      var chip = NL.el('button', {
+        type: 'button', class: 'nl-chip', 'data-vid': String(vlan.vid),
+        title: (NL.CONFIG.strings.vlan || 'VLAN') + ' ' + vlan.vid + (vlan.name ? ' · ' + vlan.name : '')
       });
-      allChip.addEventListener('click', function () {
-        NL.state.selectedVlan = null;
+      chip.style.setProperty('--nl-chip-color', vlan.color);
+      // The border carries the VLAN color (the UI tests read it from there).
+      chip.style.borderColor = vlan.color;
+      var dot = NL.el('span', {class: 'nl-dot'});
+      dot.style.background = vlan.color;
+      chip.appendChild(dot);
+      chip.appendChild(NL.el('span', {class: 'nl-chip-vid', text: String(vlan.vid)}));
+      if (vlan.name) {
+        chip.appendChild(NL.el('span', {class: 'nl-chip-name', text: vlan.name}));
+      }
+      chip.addEventListener('click', function () {
+        var key = 'vlan:' + vlan.vid;
+        NL.state.selectedVlan = NL.state.selectedVlan === key ? null : key;
         syncUrl();
         render();
       });
-      chips.appendChild(allChip);
-      (data.vlans || []).forEach(function (vlan) {
-        var chip = NL.el('button', {
-          type: 'button',
-          class: 'btn btn-sm btn-outline-secondary me-1 nl-chip',
-          text: 'VLAN ' + vlan.vid,
-          'data-vid': String(vlan.vid)
-        });
-        chip.style.borderColor = vlan.color;
-        chip.addEventListener('click', function () {
-          NL.state.selectedVlan = NL.state.selectedVlan === 'vlan:' + vlan.vid ? null : 'vlan:' + vlan.vid;
-          syncUrl();
-          render();
-        });
-        chips.appendChild(chip);
-      });
-      syncChipStyles(chips);
+      chips.appendChild(chip);
+    });
+    syncChipStyles();
+  }
+
+  function syncChipStyles() {
+    document.querySelectorAll('#netlens-vlan-chips .nl-chip').forEach(function (chip) {
+      var vid = chip.getAttribute('data-vid');
+      var on = vid === null ? NL.state.selectedVlan === null
+                            : NL.state.selectedVlan === 'vlan:' + vid;
+      chip.classList.toggle('nl-chip-on', on);
+      chip.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
+  function syncGroupButton() {
+    var btn = document.getElementById('netlens-collapse-groups');
+    if (btn) {
+      var n = NL.state.expandedGroups.size;
+      btn.hidden = n === 0;
+      var count = btn.querySelector('.nl-count');
+      if (count) {
+        count.textContent = n;
+      }
     }
+  }
+
+  function renderFindList(data) {
+    var list = document.getElementById('netlens-find-list');
+    if (!list) {
+      return;
+    }
+    list.textContent = '';
+    (data.nodes || []).map(function (n) { return n.label; }).sort().forEach(function (label) {
+      list.appendChild(NL.el('option', {value: label}));
+    });
+  }
+
+  // Find a device by (part of) its name, pan to it and open its card.
+  function findDevice(query) {
+    var data = NL.currentData;
+    query = String(query || '').trim().toLowerCase();
+    if (!data || !query) {
+      return;
+    }
+    var nodes = data.nodes || [];
+    var hit = nodes.find(function (n) { return n.label.toLowerCase() === query; }) ||
+              nodes.find(function (n) { return n.label.toLowerCase().indexOf(query) !== -1; });
+    if (!hit || !NL.physical.focus(hit.id)) {
+      toast(NL.CONFIG.strings.not_found, 'info');
+    }
+  }
+
+  function renderToolbar(data) {
+    renderChips(data);
+    renderFindList(data);
 
     var findingsBtn = document.getElementById('netlens-findings');
     if (findingsBtn) {
       var count = (data.findings || []).length;
       findingsBtn.hidden = count === 0;
-      findingsBtn.querySelector('.badge').textContent = count;
-      findingsBtn.onclick = function () {
-        NL.popover.open(findingsCard(data), findingsBtn);
-      };
-    }
-
-    var ifNames = document.getElementById('netlens-if-names');
-    if (ifNames) {
-      ifNames.checked = NL.state.showIfNames;
-      ifNames.onchange = function () {
-        NL.state.showIfNames = ifNames.checked;
-        render();
-      };
-    }
-    var ips = document.getElementById('netlens-ips');
-    if (ips) {
-      ips.checked = NL.state.showIps;
-      ips.onchange = function () {
-        NL.state.showIps = ips.checked;
-        render();
-      };
-    }
-    var savePos = document.getElementById('netlens-save-positions');
-    if (savePos) {
-      savePos.checked = NL.state.savePositions;
-      savePos.onchange = function () {
-        NL.state.savePositions = savePos.checked;
-      };
-    }
-    var resetPos = document.getElementById('netlens-reset-positions');
-    if (resetPos) {
-      resetPos.onclick = function () {
-        fetch('/api/plugins/netlens/layouts/physical/', {
-          method: 'DELETE',
-          credentials: 'same-origin',
-          headers: {'X-CSRFToken': csrfToken()}
-        }).then(function () {
-          load();
-        }).catch(function () { /* ignore */ });
-      };
-    }
-
-    var fit = document.getElementById('netlens-fit');
-    if (fit) {
-      fit.onclick = function () {
-        if (NL.fitButton) {
-          NL.fitButton();
-        }
-      };
-    }
-
-    var exportSvg = document.getElementById('netlens-export-svg');
-    if (exportSvg) {
-      exportSvg.onclick = function (event) {
-        event.preventDefault();
-        NL.exportSvg();
-      };
-    }
-    var exportPng = document.getElementById('netlens-export-png');
-    if (exportPng) {
-      exportPng.onclick = function (event) {
-        event.preventDefault();
-        NL.exportPng();
-      };
-    }
-    var exportPdf = document.getElementById('netlens-export-pdf');
-    if (exportPdf) {
-      exportPdf.onclick = function (event) {
-        event.preventDefault();
-        NL.exportPdf();
-      };
-    }
-
-    var saveDefaults = document.getElementById('netlens-save-defaults');
-    if (saveDefaults) {
-      saveDefaults.onclick = function () {
-        var options = {};
-        document.querySelectorAll('#netlens-filter-form input[type="checkbox"]').forEach(function (box) {
-          if (box.name) {
-            options[box.name] = box.checked;
-          }
-        });
-        fetch('/api/plugins/netlens/preferences/', {
-          method: 'PUT',
-          credentials: 'same-origin',
-          headers: {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-            'X-CSRFToken': csrfToken()
-          },
-          body: JSON.stringify({options: options})
-        }).catch(function () { /* ignore */ });
-      };
+      findingsBtn.querySelector('.nl-count').textContent = count;
     }
   }
 
   function findingsCard(data) {
-    var body = NL.el('div', {});
-    (data.findings || []).forEach(function (finding) {
-      var row = NL.el('div', {class: 'alert alert-warning py-1 mb-1'});
-      row.appendChild(NL.el('strong', {
-        class: 'me-1',
-        text: NL.CHECK_LABELS[finding.check] || finding.check
-      }));
-      row.appendChild(document.createTextNode(finding.message));
-      row.appendChild(NL.el('div', {class: 'small text-muted', text: (finding.objects || []).join(', ')}));
-      body.appendChild(row);
+    var body = NL.el('div', {class: 'nl-findings'});
+    var groups = {};
+    (data.findings || []).forEach(function (f) {
+      (groups[f.check] = groups[f.check] || []).push(f);
+    });
+    Object.keys(groups).forEach(function (check) {
+      var details = NL.el('details', {class: 'nl-finding-group'});
+      if (Object.keys(groups).length <= 3) {
+        details.open = true;
+      }
+      var summary = NL.el('summary');
+      summary.appendChild(NL.el('span', {text: NL.CHECK_LABELS[check] || check}));
+      summary.appendChild(NL.el('span', {class: 'nl-finding-count', text: String(groups[check].length)}));
+      details.appendChild(summary);
+      groups[check].forEach(function (finding) {
+        var target = (finding.objects || [])[0];
+        var row = NL.el('button', {type: 'button', class: 'nl-finding', text: finding.message});
+        row.addEventListener('click', function (event) {
+          event.stopPropagation();
+          if (target && target.indexOf('vlan:') === 0) {
+            var vlan = (data.vlans || []).find(function (v) { return v.id === target; });
+            if (vlan) {
+              NL.popover.close();
+              NL.state.selectedVlan = 'vlan:' + vlan.vid;
+              syncUrl();
+              render();
+              return;
+            }
+          }
+          if (!target || !NL.physical.focus(target)) {
+            toast(NL.CONFIG.strings.not_drawn, 'info');
+          }
+        });
+        details.appendChild(row);
+      });
+      body.appendChild(details);
     });
     return {
       title: NL.CONFIG.strings.findings,
-      subtitle: '',
-      url: null,
-      fields: [],
-      sections: [],
-      warnings: [],
+      subtitle: NL.CONFIG.strings.findings_hint,
+      fields: [], sections: [], warnings: [],
       custom: body
     };
   }
 
-  var currentData = null;
-  NL.rerender = function () { render(); };
+  function wireControls() {
+    var findingsBtn = document.getElementById('netlens-findings');
+    if (findingsBtn) {
+      findingsBtn.addEventListener('click', function (event) {
+        event.stopPropagation();
+        if (NL.currentData) {
+          NL.popover.open(findingsCard(NL.currentData), findingsBtn);
+        }
+      });
+    }
+    var ifNames = document.getElementById('netlens-if-names');
+    if (ifNames) {
+      ifNames.checked = NL.state.showIfNames;
+      ifNames.addEventListener('change', function () {
+        NL.state.showIfNames = ifNames.checked;
+        render();
+      });
+    }
+    var ips = document.getElementById('netlens-ips');
+    if (ips) {
+      ips.checked = NL.state.showIps;
+      ips.addEventListener('change', function () {
+        NL.state.showIps = ips.checked;
+        render();
+      });
+    }
+    var savePos = document.getElementById('netlens-save-positions');
+    if (savePos) {
+      savePos.checked = NL.state.savePositions;
+      savePos.addEventListener('change', function () {
+        NL.state.savePositions = savePos.checked;
+        api('PUT', NL.CONFIG.api.preferences, {save_positions: savePos.checked}).catch(function () {});
+        if (savePos.checked) {
+          // Persist what the user has already arranged.
+          var manual = NL.physical.manualPositions();
+          if (Object.keys(manual).length) {
+            NL.savePositionsDebounced(NL.state.view, manual);
+          }
+          toast(NL.CONFIG.strings.positions_saved, 'ok');
+        }
+      });
+    }
+    var resetPos = document.getElementById('netlens-reset-positions');
+    if (resetPos) {
+      resetPos.addEventListener('click', function () {
+        api('DELETE', NL.CONFIG.api.layouts + NL.state.view + '/').catch(function () {});
+        if (NL.currentData) {
+          NL.currentData.positions = {};
+        }
+        NL.popover.close();
+        NL.physical.resetLayout();
+      });
+    }
+    var collapse = document.getElementById('netlens-collapse-groups');
+    if (collapse) {
+      collapse.addEventListener('click', function () {
+        NL.state.expandedGroups.clear();
+        render();
+      });
+    }
+    var bind = function (id, fn) {
+      var el = document.getElementById(id);
+      if (el) {
+        el.addEventListener('click', function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          fn();
+        });
+      }
+    };
+    bind('netlens-fit', function () { NL.physical.fit(true, true); });
+    bind('netlens-zoom-in', function () { NL.physical.zoomBy(1.3); });
+    bind('netlens-zoom-out', function () { NL.physical.zoomBy(1 / 1.3); });
+    bind('netlens-export-svg', function () { NL.exportSvg(); });
+    bind('netlens-export-png', function () { NL.exportPng(); });
+    bind('netlens-export-pdf', function () { NL.exportPdf(); });
 
-  // Single visualization (like the prototype's Physical view): node boxes,
-  // cable links and the VLAN chips all live on one canvas; the separate
-  // Logical bar diagram was removed from the UI per user request.
-  function syncChipStyles(chips) {
-    chips.querySelectorAll('.nl-chip').forEach(function (chip) {
-      var vid = chip.getAttribute('data-vid');
-      var on = vid === null ? NL.state.selectedVlan === null
-                            : NL.state.selectedVlan === 'vlan:' + vid;
-      chip.classList.toggle('nl-chip-on', on);
-    });
+    var find = document.getElementById('netlens-find');
+    if (find) {
+      find.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          findDevice(find.value);
+        }
+      });
+      // Picking a suggestion from the datalist fires `input` with the full name.
+      find.addEventListener('input', function (event) {
+        var exact = NL.currentData && (NL.currentData.nodes || []).some(function (n) {
+          return n.label === find.value;
+        });
+        if (exact && event.inputType !== 'insertText') {
+          findDevice(find.value);
+        }
+      });
+    }
+
+    var saveDefaults = document.getElementById('netlens-save-defaults');
+    if (saveDefaults) {
+      saveDefaults.addEventListener('click', function () {
+        var options = {};
+        (NL.CONFIG.option_params || []).forEach(function (name) {
+          var boxes = document.querySelectorAll('#netlens-filter-form input[name="' + name + '"]');
+          if (boxes.length === 1 && boxes[0].type === 'checkbox') {
+            options[name] = boxes[0].checked;
+          }
+        });
+        api('PUT', NL.CONFIG.api.preferences, {options: options})
+          .then(function () { toast(NL.CONFIG.strings.defaults_saved, 'ok'); })
+          .catch(function () { toast(NL.CONFIG.strings.save_failed, 'error'); });
+      });
+    }
   }
 
+  NL.currentData = null;
+  NL.rerender = function () { render(); };
+
   function render() {
-    if (!currentData) {
+    if (!NL.currentData) {
       return;
     }
     var container = document.getElementById('netlens-canvas');
     if (!container) {
       return;
     }
-    var chips = document.getElementById('netlens-vlan-chips');
-    if (chips) {
-      syncChipStyles(chips);
-    }
-    NL.physical.render(container, currentData, NL.state);
+    syncChipStyles();
+    syncGroupButton();
+    NL.physical.render(container, NL.currentData, NL.state);
   }
+
+  var loadSeq = 0;
 
   function load() {
     var container = document.getElementById('netlens-canvas');
     if (!container) {
       return;
     }
-    var params = Object.fromEntries(urlParams().entries());
-    delete params.view;
+    var seq = ++loadSeq;
+    var url = urlParams();
+    // `vlan` is the client-side chip selection, not a graph parameter.
+    url.delete('vlan');
+    url.delete('view');
 
-    // Empty-scope rule (§4.2): no device-filter params -> stop.
-    var hasFilter = Object.keys(params).some(function (key) {
-      return key !== 'view' && key !== 'count_only' && key !== 'vlan';
-    });
-
-    if (!hasFilter) {
-      container.textContent = NL.CONFIG.strings.empty_scope;
-      currentData = null;
+    // Empty-scope rule (§4.2): no device-filter params -> nothing to draw.
+    if (!hasScope(url)) {
+      NL.currentData = null;
+      showMessage(NL.CONFIG.strings.empty_scope, 'empty');
       return;
     }
 
-    container.textContent = NL.CONFIG.strings.loading;
+    var params = {};
+    url.forEach(function (value, key) {
+      params[key] = params[key] === undefined ? value : [].concat(params[key], value);
+    });
+    showMessage(NL.CONFIG.strings.loading, 'loading');
     NL.fetchGraph(Object.assign({}, params, {count_only: '1'})).then(function (count) {
+      if (seq !== loadSeq) {
+        return null;
+      }
       if (count.device_count > NL.CONFIG.warn_threshold) {
         if (!window.confirm(NL.CONFIG.strings.confirm_large.replace('{n}', count.device_count))) {
-          container.textContent = '';
-          currentData = null;
+          NL.currentData = null;
+          showMessage(NL.CONFIG.strings.cancelled, 'info');
           return null;
         }
       }
       return NL.fetchGraph(params);
     }).then(function (data) {
-      if (!data) {
+      if (!data || seq !== loadSeq) {
         return;
       }
-      currentData = data;
+      if (data.empty) {
+        NL.currentData = null;
+        showMessage(NL.CONFIG.strings.empty_scope, 'empty');
+        return;
+      }
+      if (!(data.nodes || []).length) {
+        NL.currentData = null;
+        showMessage(NL.CONFIG.strings.no_results, 'empty');
+        renderToolbar({vlans: [], findings: data.findings || []});
+        return;
+      }
+      // Groups that no longer exist cannot stay expanded.
+      var groupIds = new Set((data.groups || []).map(function (g) { return g.id; }));
+      NL.state.expandedGroups.forEach(function (id) {
+        if (!groupIds.has(id)) {
+          NL.state.expandedGroups.delete(id);
+        }
+      });
+      // A VLAN selection that does not exist in this drawing would dim
+      // everything with no chip to clear it.
+      if (NL.state.selectedVlan && !(data.vlans || []).some(function (v) {
+        return 'vlan:' + v.vid === NL.state.selectedVlan;
+      })) {
+        NL.state.selectedVlan = null;
+        syncUrl();
+      }
+      NL.currentData = data;
+      if (data.settings && typeof data.settings.save_positions === 'boolean') {
+        NL.state.savePositions = data.settings.save_positions;
+        var savePos = document.getElementById('netlens-save-positions');
+        if (savePos) {
+          savePos.checked = NL.state.savePositions;
+        }
+      }
       renderToolbar(data);
-      render();
+      // Box widths come from measured label text: measure with the real web
+      // font, not a fallback that is still loading.
+      var fontsReady = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+      return fontsReady.then(function () {
+        if (seq !== loadSeq) {
+          return;
+        }
+        if (NL.clearMeasureCache) {
+          NL.clearMeasureCache();
+        }
+        container.textContent = '';
+        render();
+      });
     }).catch(function (err) {
-      container.textContent = NL.CONFIG.strings.error + ' ' + err;
+      if (seq === loadSeq) {
+        NL.currentData = null;
+        showMessage(NL.CONFIG.strings.error + ' ' + err.message, 'error');
+      }
     });
   }
+
+  // Make the canvas fill the rest of the viewport (never smaller than 360px).
+  function sizeCanvas() {
+    var canvas = document.getElementById('netlens-canvas');
+    if (!canvas || !canvas.offsetParent) {
+      return;
+    }
+    var top = canvas.getBoundingClientRect().top + window.scrollY;
+    var footer = document.querySelector('footer.footer');
+    var reserve = (footer ? footer.offsetHeight : 0) + 28;
+    var h = Math.max(360, window.innerHeight - top - reserve);
+    canvas.style.height = h + 'px';
+  }
+  NL.sizeCanvas = sizeCanvas;
 
   NL.NL_TABS = {
     show: function (name) {
@@ -288,10 +507,9 @@
         pane.classList.toggle('active', active);
       });
       if (name === 'drawing') {
-        // Give the pane its layout, then fit the drawing.
-        if (NL.fitButton) {
-          NL.fitButton();
-        }
+        sizeCanvas();
+      } else {
+        NL.popover.close();
       }
     },
     current: function () {
@@ -300,43 +518,86 @@
     }
   };
 
+  // Rebuild the URL from the filter form so the graph fetch sees the new
+  // values without a page navigation:
+  //  * FormData keeps every value of multi-selects (two sites, three roles…);
+  //  * unchecked display options are sent as 0 — leaving them out would fall
+  //    back to the user's/plugin defaults, so e.g. "Show end devices" could
+  //    never be switched off;
+  //  * device filters in the URL that are not form fields (e.g. `site` from a
+  //    link) are preserved, so Apply never silently empties the scope.
+  // NetBox 4.7 filter fields carry a lookup dropdown ("contains", "is
+  // empty"...). Same rewrite as NetBox's filterModifiers.ts: `name` becomes
+  // `name__ic`, or `name__empty=true`, according to the chosen modifier.
+  function applyFilterModifiers(form, fd) {
+    form.querySelectorAll('.filter-modifier-group').forEach(function (group) {
+      var select = group.querySelector('.modifier-select');
+      var wrapper = group.querySelector('.filter-value-container');
+      var input = wrapper && wrapper.querySelector('input, select, textarea');
+      if (!select || !input || !input.name) {
+        return;
+      }
+      var name = input.name;
+      var modifier = select.value;
+      if (modifier === 'empty_true' || modifier === 'empty_false') {
+        fd.delete(name);
+        fd.set(name + '__empty', modifier === 'empty_true' ? 'true' : 'false');
+        return;
+      }
+      var values = fd.getAll(name).filter(function (v) { return String(v).trim(); });
+      fd.delete(name);
+      var newName = !modifier || modifier === 'exact' ? name : name + '__' + modifier;
+      values.forEach(function (v) {
+        fd.append(newName, v);
+      });
+    });
+  }
+
   function onFilterApply() {
-    // Rebuild the URL from the filter form's fields so the graph fetch sees the
-    // new values without a page navigation. Device-filter params that are not
-    // in the form (e.g. a `site` filter from a link) are preserved from the
-    // current URL, so Apply never silently widens the scope to empty.
     var form = document.getElementById('netlens-filter-form');
+    var params = new URLSearchParams();
     if (form) {
       var formNames = {};
-      form.querySelectorAll('input[name], select[name], textarea[name]').forEach(function (field) {
-        if (field.name && field.name !== 'csrfmiddlewaretoken') {
-          formNames[field.name] = true;
-        }
+      form.querySelectorAll('[name]').forEach(function (field) {
+        formNames[field.name] = true;
       });
-      var params = new URLSearchParams();
-      // Preserve untouched device filters already present in the URL.
       urlParams().forEach(function (value, key) {
-        if (!(key in formNames) && key !== 'view' && key !== 'count_only') {
-          params.set(key, value);
+        // `name__ic`, `name__empty`... belong to the form field `name`.
+        var base = key.split('__')[0];
+        if (!(key in formNames) && !(base in formNames) && key !== 'view' && key !== 'count_only') {
+          params.append(key, value);
         }
       });
-      form.querySelectorAll('input[name], select[name], textarea[name]').forEach(function (field) {
-        if (field.disabled || field.name === 'csrfmiddlewaretoken') {
+      var fd = new FormData(form);
+      applyFilterModifiers(form, fd);
+      fd.forEach(function (value, key) {
+        if (key === 'csrfmiddlewaretoken' || value === '' || value instanceof File) {
           return;
         }
-        var value = field.type === 'checkbox' ? (field.checked ? '1' : '') : field.value;
-        if (value) {
-          params.set(field.name, value);
+        params.append(key, value);
+      });
+      (NL.CONFIG.option_params || []).forEach(function (name) {
+        var boxes = form.querySelectorAll('input[type="checkbox"][name="' + name + '"]');
+        if (boxes.length === 1) {
+          params.set(name, boxes[0].checked ? '1' : '0');
         }
       });
-      window.history.replaceState(null, '', window.location.pathname + '?' + params.toString());
     }
-    load();
+    if (NL.state.selectedVlan) {
+      params.set('vlan', NL.state.selectedVlan);
+    }
+    window.history.replaceState(null, '', window.location.pathname + '?' + params.toString());
     NL.NL_TABS.show('drawing');
+    load();
   }
 
   document.addEventListener('DOMContentLoaded', function () {
     NL.CONFIG = JSON.parse(document.getElementById('netlens-config').textContent);
+    NL.CONFIG.api = Object.assign({
+      layouts: '/api/plugins/netlens/layouts/',
+      preferences: '/api/plugins/netlens/preferences/'
+    }, NL.CONFIG.api || {});
+    NL.state.savePositions = !!NL.CONFIG.save_positions;
     // The django-debug-toolbar panel overlays the page in dev; hide it.
     var debugRoot = document.getElementById('djDebugRoot');
     if (debugRoot) {
@@ -345,20 +606,26 @@
     var params = urlParams();
     NL.state.selectedVlan = params.get('vlan');
 
-    // Tab navigation: the "Filters" tab holds the form; "Apply" jumps to the
-    // drawing tab and loads the graph.
     document.querySelectorAll('#netlens-tabs [data-nl-tab]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         NL.NL_TABS.show(btn.getAttribute('data-nl-tab'));
       });
     });
-    var applyBtn = document.getElementById('netlens-apply');
-    if (applyBtn) {
-      applyBtn.addEventListener('click', function (event) {
+    // Enter in a field or the Apply button: draw without a page reload.
+    // Caught on the document in the capture phase so it runs before NetBox's
+    // own filter-form handler, which would navigate to a URL built from the
+    // form fields only, losing e.g. `site` from a link and unchecked options.
+    document.addEventListener('submit', function (event) {
+      if (event.target && event.target.id === 'netlens-filter-form') {
         event.preventDefault();
+        event.stopImmediatePropagation();
         onFilterApply();
-      });
-    }
+      }
+    }, true);
+    wireControls();
+    window.addEventListener('resize', NL.debounce(sizeCanvas, 100));
+    // A link that already carries a scope opens straight on the drawing.
+    NL.NL_TABS.show(hasScope(params) ? 'drawing' : 'filters');
     load();
   });
 })(window.NetLens = window.NetLens || {});
