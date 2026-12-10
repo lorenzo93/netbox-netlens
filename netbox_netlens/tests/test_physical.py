@@ -31,12 +31,14 @@ class PhysicalViewTest(TestCase):
         lag_lines = [l for l in result['lines'] if l['kind'] == 'lag']
         self.assertEqual(len(lag_lines), 1)
         self.assertEqual(lag_lines[0]['label'], 'Po1')
-        # no per-member cable lines between core-1 and acc-1 Te1/1-2 remain
+        # No per-member cable lines between core-1 and acc-1 remain. (acc-2
+        # also has a Te1/1, cabled to core-1 Te1/3: that line must stay.)
+        ids = {n['label']: n['id'] for n in result['nodes']}
+        pair = {ids['core-1'], ids['acc-1']}
         member_lines = [l for l in result['lines']
-                        if l['kind'] == 'cable' and l['source'] != l['target']
-                        and 'Te1/1' in (l['source_label'], l['target_label'])]
-        # Te1/1 exists on both core-1 and acc-1; after collapse only the LAG line remains
+                        if l['kind'] == 'cable' and {l['source'], l['target']} == pair]
         self.assertEqual(len(member_lines), 0)
+        self.assertEqual({lag_lines[0]['source'], lag_lines[0]['target']}, pair)
 
     def test_patch_panel_off_one_line(self):
         result = self.get_graph(site='rome-dc')
