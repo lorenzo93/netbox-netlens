@@ -2,20 +2,25 @@
 
 Automatic layer 2 network diagrams from NetBox data.
 
-NetLens draws the topology of your NetBox instance as an interactive diagram: a
-**physical view** (devices as nodes, cables as lines, with LAG collapse, VLAN
-chips and grouping of end devices) and a **logical view** (VLAN bars with
-membership dots, prefix bars, IP-to-VLAN mapping). Both views include
-consistency checks (VLAN/speed/MTU mismatches, duplicate IPs, orphan VLANs),
-detail cards, zoom/pan/drag, saved positions and SVG/PNG/PDF export.
+NetLens draws the topology of your NetBox instance as an interactive diagram:
+devices as tiered boxes, cables as links (with LAG collapse, interface names
+and grouping of end devices), VLAN chips that highlight where each VLAN is
+carried, consistency checks (VLAN/speed/MTU mismatches, duplicate IPs, orphan
+VLANs), detail cards, zoom/pan/drag, saved positions and SVG/PNG/PDF export.
+The graph API also offers a logical (VLAN/prefix) view as JSON.
 
 ![Physical view](docs/img/physical-light.png)
-![Logical view](docs/img/logical-light.png)
+
+Click a device or a link for its card: interfaces with speed, VLANs and peer;
+both ends of a cable with their VLAN mode, what the link carries and why a
+check fired.
+
+![Device card](docs/img/card-light.png)
 
 Dark themes are supported (NetBox's theme toggle applies):
 
 ![Physical view, dark](docs/img/physical-dark.png)
-![Logical view, dark](docs/img/logical-dark.png)
+![Device card, dark](docs/img/card-dark.png)
 
 ## Requirements
 
@@ -87,17 +92,41 @@ Dark themes are supported (NetBox's theme toggle applies):
 
 ## Usage
 
-- The filter panel on the left filters devices exactly like NetBox's device
-  list (site, role, status, tags, ...). The **Display options** fieldset
-  toggles end devices, VMs, planned devices, patch panels, circuits, power,
+- Open **Plugins → NetLens**. The **Filters** tab filters devices exactly like
+  NetBox's device list (site, role, status, tags, ...); its **Display options**
+  toggle end devices, VMs, planned devices, patch panels, circuits, power,
   wireless, unconnected devices, neighbors, location grouping and VCs.
-- The toolbar switches between the physical and logical view, shows VLAN chips
-  (click to highlight a VLAN), toggles interface names and IP addresses, and
-  exports SVG/PNG/PDF. **Fit** resets the zoom.
-- Drag nodes to rearrange; enable **Save positions** to persist them per user
-  and view. **Reset positions** clears the saved layout.
-- **Save as my defaults** stores the current display options as your defaults.
-- The findings button lists all consistency-check findings.
+  **Apply** draws the result on the **Drawing** tab. A link that already
+  carries a filter (e.g. `/plugins/netlens/?site=rome-dc`) opens straight on
+  the drawing.
+- The drawing is tiered: core/routers/firewalls on top, then distribution,
+  access and end devices. Same-tier links are drawn as arcs when other boxes
+  sit in between; parallel cables fan out; LAGs are one thick purple line.
+- **VLAN chips** highlight the links and devices that carry a VLAN and dim the
+  rest; the selection is kept in the URL (`vlan=vlan:<vid>`).
+- **Interface names** shows the interface of each end next to that end;
+  **IP addresses** adds each device's primary IP. Pills are hidden when you
+  zoom out too far to read them.
+- Click a device, link, pill or "!" badge for its detail card (interfaces with
+  VLANs and peers, IPs, both ends of a link with their VLAN mode, carried
+  VLANs, plain-language warnings). <kbd>Esc</kbd> closes it.
+- Click a collapsed group ("12 servers") to expand it; **Collapse groups**
+  folds them again.
+- Drag boxes to arrange them; positions are kept while you change VLANs,
+  toggles or groups. **Layout → Save positions** stores them for your user;
+  **Reset positions** returns to the automatic layout.
+- Zoom with the wheel/pinch or the **+ / −** buttons; the fit button shows the
+  whole drawing. **Export** saves SVG, PNG or PDF of the whole drawing.
+- **Findings** lists every consistency-check finding; click one to jump to
+  the object.
+- **Save as my defaults** (Filters tab) stores the display options as your
+  defaults.
+
+To try it with sample data on a development instance:
+
+```bash
+python manage.py netlens_load_sample --campus
+```
 
 ### API
 
