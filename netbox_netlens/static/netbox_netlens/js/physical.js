@@ -79,10 +79,14 @@
     if (!state.showIps) {
       return '';
     }
-    if (state.selectedVlan && node.ip_by_vlan && node.ip_by_vlan[state.selectedVlan]) {
-      return node.ip_by_vlan[state.selectedVlan];
+    // With a VLAN chip selected: the device's address in that VLAN.
+    var ip = (state.selectedVlan && node.ip_by_vlan && node.ip_by_vlan[state.selectedVlan]) ||
+      node.ip || node.primary_ip || '';
+    // More addresses than the one shown: say how many (the card lists all).
+    if (ip && node.ip_count > 1) {
+      ip += '  +' + (node.ip_count - 1);
     }
-    return node.ip || node.primary_ip || '';
+    return ip;
   }
 
   // Box size from the measured label (and IP line), never narrower than the
@@ -598,8 +602,20 @@
     function lineOpacity(l) {
       return selectedVid !== null && !carries(l) ? 0.15 : 1;
     }
+    // A device is in the VLAN if it carries it, or sits at the end of a
+    // link that carries it (a server's NIC usually has no VLAN mode: the
+    // VLAN is set on the switch port).
+    var onVlanLink = {};
+    if (selectedVid !== null) {
+      graph.lines.forEach(function (l) {
+        if (hasVid(l.vlans)) {
+          onVlanLink[l.source] = true;
+          onVlanLink[l.target] = true;
+        }
+      });
+    }
     function nodeOpacity(n) {
-      if (selectedVid !== null && !hasVid(n.vlans)) {
+      if (selectedVid !== null && !hasVid(n.vlans) && !onVlanLink[n.id]) {
         return 0.25;
       }
       return n.unconnected ? 0.6 : 1;

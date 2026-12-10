@@ -133,6 +133,15 @@ class ScopeTest(_GraphTestCase):
         self.assertEqual(node['primary_ip'], '')
         self.assertTrue(node['ip'], 'no fallback IP for a device without a primary IP')
 
+    def test_device_with_several_ips(self):
+        # srv-1: 10.0.20.11 and 10.0.20.200 (VLAN 20 servers) + 192.168.255.9.
+        result = self.get_graph(site='rome-dc', show_end_devices='1')
+        group_members = {m for g in result['groups'] for m in g['members']}
+        srv = next(n for n in result['nodes'] if n['label'] == 'srv-1')
+        self.assertIn(srv['id'], group_members)
+        self.assertEqual(srv['ip_count'], 3)
+        self.assertTrue(srv['ip_by_vlan'].get('vlan:20', '').startswith('10.0.20.'), srv['ip_by_vlan'])
+
     def test_end_devices_can_be_hidden(self):
         # drop_end_devices() existed but was never called: the option did nothing.
         labels = self.labels(self.get_graph(site='rome-dc', show_end_devices='0'))
