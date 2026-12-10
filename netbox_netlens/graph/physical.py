@@ -67,8 +67,11 @@ def build_physical(data):
     node_vlan_pks = _nl_sets(data, ifaces=list(data.interfaces))
 
     # --- device nodes ----------------------------------------------------------
+    first_ip = _first_ip_by_device(data)
     for dev in data.devices:
         tier = tier_for(dev)
+        primary_ip = str(dev.primary_ip4.address) if dev.primary_ip4 else (
+            str(dev.primary_ip6.address) if dev.primary_ip6 else '')
         nodes.append({
             'id': f'device:{dev.pk}',
             'kind': 'device',
@@ -83,8 +86,11 @@ def build_physical(data):
             'group': None,
             'vlans': sorted(f'vlan:{pk}' for pk in node_vlan_pks.get(f'device:{dev.pk}', ())),
             'ip_by_vlan': {},
-            'primary_ip': str(dev.primary_ip4.address) if dev.primary_ip4 else (
-                str(dev.primary_ip6.address) if dev.primary_ip6 else ''),
+            'primary_ip': primary_ip,
+            # What the "IP addresses" switch shows: the primary IP, else the
+            # first IP on one of the device's interfaces (many NetBox setups
+            # never set a primary IP).
+            'ip': primary_ip or first_ip.get(dev.pk, ''),
             'card': f'device:{dev.pk}',
         })
 
@@ -195,6 +201,24 @@ def build_physical(data):
                        frames=frames, groups=groups, extra_cards=extra_cards,
                        line_messages=messages)
     return result
+
+
+def _first_ip_by_device(data):
+    """device pk -> first IP (IPv4 before IPv6, then by interface name/address)."""
+    from django.contrib.contenttypes.models import ContentType
+    from dcim.models import Interface
+    iface_ct_id = ContentType.objects.get_for_model(Interface).pk
+    iface_by_pk = {i.pk: i for i in data.interfaces if getattr(i, 'device_id', None)}
+    candidates = defaultdict(list)
+    for ip in data.ip_addresses:
+        if ip.assigned_object_type_id != iface_ct_id:
+            continue
+        iface = iface_by_pk.get(ip.assigned_object_id)
+        if iface is None:
+            continue
+        candidates[iface.device_id].append(
+            (ip.address.version, iface.name, int(ip.address.ip), str(ip.address)))
+    return {dev_id: min(found)[3] for dev_id, found in candidates.items()}
 
 
 def _link_cards(data, lines, line_meta, vlans_out):

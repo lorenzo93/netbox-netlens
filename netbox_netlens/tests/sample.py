@@ -234,4 +234,36 @@ def build_campus_network():
     end(accs[4], 1, 'milan-cam-parking', 'camera', 40)
     end(accs[5], 1, 'milan-ap-roof', 'access-point', 50,
         status=DeviceStatusChoices.STATUS_PLANNED, cable_status=LinkStatusChoices.STATUS_PLANNED)
+    add_campus_addresses()
     return {'site': site}
+
+
+def add_campus_addresses():
+    """IP addresses for the campus: a management SVI (primary IP) on every
+    network device, and an address in its VLAN on each end device's eth0.
+    Servers get no primary IP, as in many real NetBox instances.
+    Idempotent, so it also upgrades campus data loaded before it existed."""
+    site = Site.objects.filter(slug='milan-campus').first()
+    if site is None or IPAddress.objects.filter(address='10.99.0.1/24').exists():
+        return
+    infra = ['milan-core-a', 'milan-core-b', 'milan-fw-1', 'milan-edge-rtr',
+             'milan-dist-1', 'milan-dist-2'] + [f'milan-bldg{(n + 1) // 2}-acc-{n:02d}' for n in range(1, 7)]
+    for host, name in enumerate(infra, start=1):
+        device = Device.objects.get(name=name)
+        svi, _ = Interface.objects.get_or_create(device=device, name='Vlan99', defaults={'type': 'virtual'})
+        ip = IPAddress.objects.create(address=f'10.99.0.{host}/24', assigned_object=svi)
+        device.primary_ip4 = ip
+        device.save()
+    host_by_vid = {}
+    end_devices = Device.objects.filter(site=site, name__regex=r'^milan-(srv|ap|cam|phone|printer)-').order_by('name')
+    for device in end_devices:
+        eth0 = Interface.objects.filter(device=device, name='eth0').first()
+        peer = eth0.link_peers[0] if eth0 and eth0.link_peers else None
+        vid = peer.untagged_vlan.vid if peer is not None and peer.untagged_vlan else None
+        if vid is None:
+            continue
+        host_by_vid[vid] = host_by_vid.get(vid, 10) + 1
+        ip = IPAddress.objects.create(address=f'10.{vid}.0.{host_by_vid[vid]}/24', assigned_object=eth0)
+        if not device.name.startswith('milan-srv-'):
+            device.primary_ip4 = ip
+            device.save()

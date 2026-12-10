@@ -121,6 +121,18 @@ class ScopeTest(_GraphTestCase):
         self.assertNotIn('fw-1', labels)
         self.assertNotIn('ap-1', labels)
 
+    def test_ip_falls_back_to_an_interface_address(self):
+        from dcim.models import Device, Interface
+        from ipam.models import IPAddress
+        dev = Device.objects.get(name='acc-1')
+        dev.primary_ip4 = None
+        dev.save()
+        iface = Interface.objects.filter(device=dev).order_by('name').first()
+        IPAddress.objects.create(address='10.1.2.3/24', assigned_object=iface)
+        node = next(n for n in self.get_graph(site='rome-dc')['nodes'] if n['label'] == 'acc-1')
+        self.assertEqual(node['primary_ip'], '')
+        self.assertTrue(node['ip'], 'no fallback IP for a device without a primary IP')
+
     def test_end_devices_can_be_hidden(self):
         # drop_end_devices() existed but was never called: the option did nothing.
         labels = self.labels(self.get_graph(site='rome-dc', show_end_devices='0'))

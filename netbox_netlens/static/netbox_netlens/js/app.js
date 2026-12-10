@@ -278,6 +278,11 @@
       ips.addEventListener('change', function () {
         NL.state.showIps = ips.checked;
         render();
+        // Say so instead of silently drawing nothing new.
+        var nodes = (NL.currentData && NL.currentData.nodes) || [];
+        if (ips.checked && nodes.length && !nodes.some(function (n) { return n.ip || n.primary_ip; })) {
+          toast(NL.CONFIG.strings.no_ips, 'info');
+        }
       });
     }
     var savePos = document.getElementById('netlens-save-positions');

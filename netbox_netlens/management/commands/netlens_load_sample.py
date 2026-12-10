@@ -1,7 +1,7 @@
 """Load the sample networks into the dev database (idempotent)."""
 from django.core.management.base import BaseCommand
 
-from netbox_netlens.tests.sample import build_campus_network, build_sample_network
+from netbox_netlens.tests.sample import add_campus_addresses, build_campus_network, build_sample_network
 
 
 class Command(BaseCommand):
@@ -15,4 +15,5 @@ class Command(BaseCommand):
         build_sample_network()
         if options['campus']:
             build_campus_network()
+            add_campus_addresses()
         self.stdout.write(self.style.SUCCESS('Sample network(s) loaded (or already present).'))

@@ -53,6 +53,7 @@ class TopologyView(PermissionRequiredMixin, View):
                 'findings_hint': _('Click a finding to show it on the drawing.'),
                 'not_drawn': _('That object is not part of the drawing.'),
                 'not_found': _('No device with that name in the drawing.'),
+                'no_ips': _('No device in this drawing has an IP address in NetBox.'),
                 'positions_saved': _('Positions will be saved for your user.'),
                 'defaults_saved': _('Display options saved as your defaults.'),
                 'save_failed': _('Could not save. Check your permissions.'),
