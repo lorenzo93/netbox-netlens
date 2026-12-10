@@ -388,6 +388,13 @@
 .nl-legend-lag { stroke: var(--nl-lag); stroke-width: 4; }
 .nl-legend-planned { stroke: var(--nl-planned); stroke-width: 2; stroke-dasharray: 5 3; }
 
+/* Shown only while a VLAN chip is selected, in that VLAN's colour. */
+.nl-legend .nl-legend-vlan { display: none; }
+.nl-legend.nl-vlan-on .nl-legend-vlan { display: inline-flex; }
+.nl-legend-untagged { stroke: var(--nl-legend-vlan, var(--nl-line)); stroke-width: 3; stroke-linecap: round; }
+.nl-legend-tagged { stroke: var(--nl-legend-vlan, var(--nl-line)); stroke-width: 6; stroke-linecap: round; }
+.nl-legend-tagged-core { stroke: var(--nl-canvas-bg); stroke-width: 3; stroke-linecap: round; }
+
 .nl-legend-badge {
   display: inline-flex;
   align-items: center;

@@ -414,6 +414,27 @@ class VlanChipTest(BrowserTestCase):
         self.assertGreaterEqual(dimmed, 1)
 
 
+class TaggedUntaggedTest(BrowserTestCase):
+    def test_trunks_are_hollow_untagged_links_solid(self):
+        self.open()
+        self.page.locator('#netlens-vlan-chips .nl-chip', has_text='users').first.click()
+        self.page.wait_for_timeout(300)
+        state = self.page.evaluate("""() => {
+          const d = NetLens.currentData, lab = {};
+          d.nodes.forEach(n => lab[n.id] = n.label);
+          const name = id => { const l = d.lines.find(x => x.id === id); return l ? lab[l.source] + '-' + lab[l.target] : id; };
+          return {hollow: [...document.querySelectorAll('path.nl-line-core')].map(p => name(p.dataset.id)).sort(),
+                  legend: getComputedStyle(document.querySelector('.nl-legend .nl-legend-vlan')).display};
+        }""")
+        self.assertEqual(state['hollow'], ['core-1-acc-1', 'core-1-acc-2'])
+        self.assertNotEqual(state['legend'], 'none', 'tagged/untagged legend not shown')
+        self.page.locator('#netlens-vlan-chips .nl-chip').first.click()   # All VLANs
+        self.page.wait_for_timeout(300)
+        self.assertEqual(self.page.evaluate("document.querySelectorAll('path.nl-line-core').length"), 0)
+        self.assertEqual(self.page.evaluate(
+            "getComputedStyle(document.querySelector('.nl-legend .nl-legend-vlan')).display"), 'none')
+
+
 class PopoverTest(BrowserTestCase):
     def test_node_click_opens_floating_card(self):
         self.open()

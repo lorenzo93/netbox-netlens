@@ -44,3 +44,28 @@ def carried(a, b, device_vlans_a, device_vlans_b):
     if not mb:
         return expand(sa, device_vlans_a)
     return expand(sa, device_vlans_a) & expand(sb, device_vlans_b)
+
+def untagged_on(iface):
+    """VLAN pks sent untagged by this port: its access VLAN, or a trunk's
+    native VLAN. None for a port with no 802.1Q mode (a host NIC), which
+    takes whatever the port at the other end does."""
+    i = effective_interface(iface)
+    if not i.mode:
+        return None
+    if i.mode in ('access', 'tagged', 'tagged-all') and i.untagged_vlan_id:
+        return {i.untagged_vlan_id}
+    return set()
+
+
+def untagged_carried(a, b, carried_pks):
+    """VLANs of a link that travel untagged on BOTH ends (access, native or a
+    host NIC behind one). The rest of `carried_pks` is tagged; a VLAN that is
+    untagged on one end only (native-VLAN mismatch) counts as tagged."""
+    ua, ub = untagged_on(a), untagged_on(b)
+    if ua is None and ub is None:
+        return set()
+    if ua is None:
+        return set(ub) & set(carried_pks)
+    if ub is None:
+        return set(ua) & set(carried_pks)
+    return ua & ub & set(carried_pks)

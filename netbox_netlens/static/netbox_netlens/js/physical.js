@@ -133,10 +133,11 @@
       var g = collapsed[gid];
       var members = {};
       g.members.forEach(function (m) { members[m] = true; });
-      var vlans = {}, planned = true, width = 1;
+      var vlans = {}, untagged = {}, planned = true, width = 1;
       (data.lines || []).forEach(function (l) {
         if (members[l.source] || members[l.target]) {
           (l.vlans || []).forEach(function (v) { vlans[v] = true; });
+          (l.untagged_vlans || []).forEach(function (v) { untagged[v] = true; });
           planned = planned && !!l.planned;
           width = Math.max(width, l.width || 1);
         }
@@ -153,7 +154,7 @@
       lines.push({
         id: 'groupline:' + g.id, kind: 'group', source: g.parent, target: g.id,
         source_label: null, target_label: null, width: width, planned: planned,
-        vlans: Object.keys(vlans), warnings: [], card: null
+        vlans: Object.keys(vlans), untagged_vlans: Object.keys(untagged), warnings: [], card: null
       });
     });
     var visible = {};
@@ -589,10 +590,21 @@
       }
       return l.kind === 'lag' ? 'var(--nl-lag)' : 'var(--nl-line)';
     }
+    var legend = document.querySelector('.nl-legend');
+    if (legend) {
+      legend.classList.toggle('nl-vlan-on', selectedVid !== null && !!vlanColor);
+      legend.style.setProperty('--nl-legend-vlan', vlanColor || '');
+    }
+    // Highlighted VLAN: solid where it travels untagged (access / native),
+    // hollow "pipe" where it rides tagged inside a trunk.
+    function hollow(l) {
+      return selectedVid !== null && carries(l) &&
+        !(l.untagged_vlans || []).some(function (v) { return pkToVid[v] === selectedVid; });
+    }
     function lineWidth(l) {
       var w = l.width || 1;
       if (selectedVid !== null && carries(l)) {
-        w = Math.max(3, w);
+        w = Math.max(hollow(l) ? 6 : 3, w);
       }
       if (R.selected && R.selected === l.card) {
         w += 2;
@@ -655,6 +667,21 @@
         }
         return null;
       });
+
+    // The hollow centre: canvas colour drawn over the middle of the line,
+    // leaving two thin rails in the VLAN colour.
+    var coreSel = linesG.selectAll('path.nl-line-core')
+      .data(graph.lines.filter(hollow), function (l) { return l.id; })
+      .join('path')
+      .attr('class', 'nl-line-core')
+      .attr('data-id', function (l) { return l.id; })
+      .attr('fill', 'none')
+      .attr('d', function (l) { return pathOf(geo(l)); })
+      .attr('stroke', 'var(--nl-canvas-bg)')
+      .attr('stroke-width', function (l) { return lineWidth(l) - 3; })
+      .attr('stroke-linecap', 'round')
+      .attr('stroke-dasharray', function (l) { return l.planned ? '6 4' : null; })
+      .style('pointer-events', 'none');
 
     var hitSel = linesG.selectAll('path.nl-line-hit')
       .data(graph.lines.filter(function (l) { return l.card; }), function (l) { return l.id; })
@@ -901,6 +928,7 @@
 
     function updateLinks(touching) {
       lineSel.filter(touching).attr('d', function (l) { return pathOf(geo(l)); });
+      coreSel.filter(touching).attr('d', function (l) { return pathOf(geo(l)); });
       hitSel.filter(touching).attr('d', function (l) { return pathOf(geo(l)); });
       placeOverlays();
     }

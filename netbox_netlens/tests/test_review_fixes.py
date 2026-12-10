@@ -173,6 +173,18 @@ class ScopeTest(_GraphTestCase):
         self.assertEqual(srv['ip_count'], 3)
         self.assertTrue(srv['ip_by_vlan'].get('vlan:20', '').startswith('10.0.20.'), srv['ip_by_vlan'])
 
+    def test_untagged_vs_tagged_vlans_on_links(self):
+        result = self.get_graph(site='rome-dc')
+        vid = {v['id']: v['vid'] for v in result['vlans']}
+
+        def untagged(a, b):
+            (line,) = self.lines_between(result, a, b)
+            return sorted(vid[v] for v in line['untagged_vlans'])
+        self.assertEqual(untagged('acc-1', 'srv-1'), [20])     # access port -> host NIC
+        self.assertEqual(untagged('core-1', 'acc-1'), [])      # LAG trunk: all tagged
+        # native 10 on core-1 but 20 on acc-2: untagged on one end only -> tagged
+        self.assertEqual(untagged('core-1', 'acc-2'), [])
+
     def test_end_devices_can_be_hidden(self):
         # drop_end_devices() existed but was never called: the option did nothing.
         labels = self.labels(self.get_graph(site='rome-dc', show_end_devices='0'))

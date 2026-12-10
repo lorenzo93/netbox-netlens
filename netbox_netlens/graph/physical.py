@@ -9,7 +9,7 @@ from netbox_netlens.graph.colors import vlan_color
 from netbox_netlens.graph.grouping import group_end_devices
 from netbox_netlens.graph.options import icon_for, is_switch, tier_for
 from netbox_netlens.graph.speed import lag_width, parse_speed, width_for
-from netbox_netlens.graph.vlans import carried
+from netbox_netlens.graph.vlans import carried, untagged_carried
 
 
 def _is_planned(dev):
@@ -145,6 +145,9 @@ def build_physical(data):
                 'width': width_for(_line_speed(spd_a, spd_b)),
                 'planned': planned,
                 'vlans': sorted(f'vlan:{pk}' for pk in carried_pks),
+                # VLANs sent untagged on this link (access / native); the
+                # other carried VLANs are tagged (trunk).
+                'untagged_vlans': sorted(f'vlan:{pk}' for pk in untagged_carried(a, b, carried_pks)),
                 'warnings': checks,
                 'card': line_id,
             })
@@ -343,6 +346,7 @@ def _collapse_lags(data, lines, line_meta=None):
             'width': lag_width(member_speeds),
             'planned': any(l['planned'] for l, _a, _b in group),
             'vlans': sorted({v for l, _a, _b in group for v in l['vlans']}),
+            'untagged_vlans': sorted({v for l, _a, _b in group for v in l.get('untagged_vlans', [])}),
             'warnings': warnings,
             'card': line_id,
             'members': len(group),
