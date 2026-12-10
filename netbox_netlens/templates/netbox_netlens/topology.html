@@ -53,12 +53,6 @@
   </div>
   <div class="tab-pane fade" id="netlens-pane-drawing" role="tabpanel">
     <div class="d-flex flex-wrap gap-2 mb-2" id="netlens-toolbar">
-      <div class="btn-group" role="group" aria-label="{% trans "View" %}">
-        <input type="radio" class="btn-check" name="view" id="netlens-view-physical" value="physical" checked>
-        <label class="btn btn-outline-secondary" for="netlens-view-physical">{% trans "Physical" %}</label>
-        <input type="radio" class="btn-check" name="view" id="netlens-view-logical" value="logical">
-        <label class="btn btn-outline-secondary" for="netlens-view-logical">{% trans "Logical" %}</label>
-      </div>
       <span id="netlens-vlan-chips"></span>
       <div class="form-check form-switch">
         <input class="form-check-input" type="checkbox" id="netlens-if-names" checked>
@@ -115,7 +109,6 @@
 <script src="{% static 'netbox_netlens/js/cards.js' %}"></script>
 <script src="{% static 'netbox_netlens/js/popover.js' %}"></script>
 <script src="{% static 'netbox_netlens/js/physical.js' %}"></script>
-<script src="{% static 'netbox_netlens/js/logical.js' %}"></script>
 <script src="{% static 'netbox_netlens/js/export.js' %}"></script>
 <script src="{% static 'netbox_netlens/js/app.js' %}"></script>
 {% endblock %}

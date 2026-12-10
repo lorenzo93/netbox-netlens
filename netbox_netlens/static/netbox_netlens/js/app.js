@@ -36,7 +36,6 @@
 
   function syncUrl() {
     var params = urlParams();
-    params.set('view', NL.state.view);
     if (NL.state.selectedVlan) {
       params.set('vlan', NL.state.selectedVlan);
     } else {
@@ -47,24 +46,29 @@
   }
 
   function renderToolbar(data) {
-    // View switch keeps filters and selected VLAN (§9.2).
-    document.querySelectorAll('input[name="view"]').forEach(function (radio) {
-      radio.checked = radio.value === NL.state.view;
-      radio.addEventListener('change', function () {
-        NL.state.view = radio.value;
-        syncUrl();
-        load();
-      });
-    });
-
-    // VLAN chips.
+    // VLAN chips (prototype style: "All VLANs" + one per VLAN). Clicking a chip
+    // highlights the links that carry it and dims the rest; clicking it again
+    // (or "All VLANs") clears the selection.
     var chips = document.getElementById('netlens-vlan-chips');
     if (chips) {
       chips.textContent = '';
+      var allChip = NL.el('button', {
+        type: 'button',
+        class: 'btn btn-sm btn-outline-secondary me-1 nl-chip',
+        text: NL.CONFIG.strings.all_vlans || 'All VLANs'
+      });
+      allChip.addEventListener('click', function () {
+        NL.state.selectedVlan = null;
+        syncUrl();
+        render();
+      });
+      chips.appendChild(allChip);
       (data.vlans || []).forEach(function (vlan) {
         var chip = NL.el('button', {
-          class: 'btn btn-sm btn-outline-secondary me-1',
-          text: 'VLAN ' + vlan.vid
+          type: 'button',
+          class: 'btn btn-sm btn-outline-secondary me-1 nl-chip',
+          text: 'VLAN ' + vlan.vid,
+          'data-vid': String(vlan.vid)
         });
         chip.style.borderColor = vlan.color;
         chip.addEventListener('click', function () {
@@ -74,6 +78,7 @@
         });
         chips.appendChild(chip);
       });
+      syncChipStyles(chips);
     }
 
     var findingsBtn = document.getElementById('netlens-findings');
@@ -112,7 +117,7 @@
     var resetPos = document.getElementById('netlens-reset-positions');
     if (resetPos) {
       resetPos.onclick = function () {
-        fetch('/api/plugins/netlens/layouts/' + NL.state.view + '/', {
+        fetch('/api/plugins/netlens/layouts/physical/', {
           method: 'DELETE',
           credentials: 'same-origin',
           headers: {'X-CSRFToken': csrfToken()}
@@ -202,6 +207,18 @@
   var currentData = null;
   NL.rerender = function () { render(); };
 
+  // Single visualization (like the prototype's Physical view): node boxes,
+  // cable links and the VLAN chips all live on one canvas; the separate
+  // Logical bar diagram was removed from the UI per user request.
+  function syncChipStyles(chips) {
+    chips.querySelectorAll('.nl-chip').forEach(function (chip) {
+      var vid = chip.getAttribute('data-vid');
+      var on = vid === null ? NL.state.selectedVlan === null
+                            : NL.state.selectedVlan === 'vlan:' + vid;
+      chip.classList.toggle('nl-chip-on', on);
+    });
+  }
+
   function render() {
     if (!currentData) {
       return;
@@ -210,11 +227,11 @@
     if (!container) {
       return;
     }
-    if (NL.state.view === 'logical') {
-      NL.logical.render(container, currentData, NL.state);
-    } else {
-      NL.physical.render(container, currentData, NL.state);
+    var chips = document.getElementById('netlens-vlan-chips');
+    if (chips) {
+      syncChipStyles(chips);
     }
+    NL.physical.render(container, currentData, NL.state);
   }
 
   function load() {
@@ -223,7 +240,7 @@
       return;
     }
     var params = Object.fromEntries(urlParams().entries());
-    params.view = NL.state.view;
+    delete params.view;
 
     // Empty-scope rule (§4.2): no device-filter params -> stop.
     var hasFilter = Object.keys(params).some(function (key) {
@@ -326,7 +343,6 @@
       debugRoot.style.display = 'none';
     }
     var params = urlParams();
-    NL.state.view = params.get('view') === 'logical' ? 'logical' : 'physical';
     NL.state.selectedVlan = params.get('vlan');
 
     // Tab navigation: the "Filters" tab holds the form; "Apply" jumps to the

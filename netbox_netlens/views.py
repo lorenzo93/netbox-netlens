@@ -38,6 +38,7 @@ class TopologyView(PermissionRequiredMixin, View):
                 'fit': _('Fit'),
                 'save_positions': _('Save positions'),
                 'physical': _('Physical'), 'logical': _('Logical'),
+                'all_vlans': _('All VLANs'),
                 'vlan': _('VLAN'), 'iface_names': _('Interface names'),
                 'ips': _('IP addresses'),
                 'open_in_netbox': _('Open in NetBox'),

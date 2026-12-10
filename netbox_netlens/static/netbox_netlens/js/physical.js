@@ -1,9 +1,10 @@
 (function (NL) {
   'use strict';
 
-  // Node boxes, styled after the prototype (rounded rect, label inside, icon
-  // beside the label). Tier 0/1 are wide (purple/teal), tier 2 medium,
-  // tier 3/end compact (gray).
+  // The single visualization (prototype "Physical" view): node boxes, cable
+  // links, interface pills, warning badges and VLAN-chip highlight/dim all on
+  // one canvas. Node boxes: rounded rect, label inside, icon beside the label.
+  // Tier 0/1 are wide (purple/teal), tier 2 medium, tier 3/end compact (gray).
   var DIM_TIER = [
     {w: 150, h: 48, icon: 24},
     {w: 130, h: 48, icon: 24},
@@ -24,6 +25,19 @@
       return 4;
     }
     return node.tier;
+  }
+
+  // "vlan:<pk>" -> VID number, or null. The chip state uses 'vlan:<vid>',
+  // line/node VLAN lists use 'vlan:<pk>'; the pk->vid map resolves both.
+  function pkToVid(data) {
+    var map = {};
+    (data.vlans || []).forEach(function (v) {
+      var pk = String(v.id || '').split(':')[1];
+      if (pk) {
+        map['vlan:' + pk] = v.vid;
+      }
+    });
+    return map;
   }
 
   function render(container, data, state) {
@@ -73,6 +87,64 @@
       })
     };
 
+    // VLAN-chip highlight/dim state (prototype rPhys semantics). Defined
+    // BEFORE the ELK callback so the d3 accessors below can use it: d3 calls
+    // .style('opacity', nodeOpacity) synchronously during the join, and a
+    // `var` declared later in the same function would still be undefined
+    // (hoisting) at that moment.
+    var selectedVid = null;
+    if (state.selectedVlan) {
+      var vidMatch = String(state.selectedVlan).match(/^vlan:(\d+)$/);
+      if (vidMatch) {
+        selectedVid = parseInt(vidMatch[1], 10);
+      }
+    }
+    var pkToVidMap = pkToVid(data);
+    function carries(line) {
+      if (selectedVid === null) {
+        return true;
+      }
+      return (line.vlans || []).some(function (v) {
+        return pkToVidMap[v] === selectedVid;
+      });
+    }
+    function lineStroke(d) {
+      if (selectedVid !== null && carries(d)) {
+        var vlan = (data.vlans || []).find(function (v) { return v.vid === selectedVid; });
+        if (vlan) {
+          return vlan.color;
+        }
+      }
+      if (d.planned) {
+        return 'var(--nl-planned)';
+      }
+      return 'var(--nl-line)';
+    }
+    function lineWidth(d) {
+      if (selectedVid !== null && carries(d)) {
+        return Math.max(3, d.width || 1);
+      }
+      return d.width || 1;
+    }
+    function lineOpacity(d) {
+      if (selectedVid !== null && !carries(d)) {
+        return 0.15;
+      }
+      return 1;
+    }
+    function nodeOpacity(d) {
+      if (selectedVid !== null) {
+        var carried = (d.vlans || []).some(function (v) {
+          return pkToVidMap[v] === selectedVid;
+        });
+        if (!carried) {
+          return 0.25;
+        }
+        return d.unconnected ? 0.5 : 1;
+      }
+      return d.unconnected ? 0.5 : 1;
+    }
+
     var elk = new ELK();
     elk.layout(layout).then(function (result) {
       var positions = {};
@@ -97,9 +169,7 @@
           var p = positions[d.id] || [0, 0];
           return 'translate(' + (p[0] - dimsOf(d).w / 2) + ',' + (p[1] - dimsOf(d).h / 2) + ')';
         })
-        .style('opacity', function (d) {
-          return d.unconnected ? 0.5 : 1;
-        });
+        .style('opacity', nodeOpacity);
 
       nodeSel.append('rect')
         .attr('width', function (d) { return dimsOf(d).w; })
@@ -172,18 +242,20 @@
         return [e.p1[0] + t * (e.p2[0] - e.p1[0]),
                 e.p1[1] + t * (e.p2[1] - e.p1[1])];
       }
+
+      // The VLAN-chip highlight/dim helpers (selectedVid, pkToVidMap,
+      // carries, lineStroke, lineWidth, lineOpacity, nodeOpacity) are defined
+      // above the ELK call — d3 invokes the accessors synchronously during
+      // the joins below, so they must already be initialized.
+
       var lineSel = g.selectAll('line.nl-line')
         .data(lines, function (d) { return d.id; })
         .join('line')
         .attr('class', 'nl-line')
         .each(function (d) { lineCoords(this, d); })
-        .attr('stroke', function (d) {
-          if (d.planned) {
-            return 'var(--nl-planned)';
-          }
-          return 'var(--nl-line)';
-        })
-        .attr('stroke-width', function (d) { return d.width || 1; })
+        .attr('stroke', lineStroke)
+        .attr('stroke-width', lineWidth)
+        .attr('opacity', lineOpacity)
         .attr('stroke-dasharray', function (d) {
           if (d.planned) {
             return '6 4';
@@ -197,22 +269,106 @@
           return null;
         });
 
-      // Interface name labels along lines. They are positioned along the
-      // visible (border-to-border) segment so they follow dragged nodes.
-      var lineLabelSel = g.selectAll('text.nl-line-label')
-        .data(lines.filter(function (l) { return l.source_label; }), function (d) { return d.id; })
-        .join('text')
-        .attr('class', 'nl-line-label')
+      // Wide transparent hit line per link (prototype: stroke-width 14).
+      var hitSel = g.selectAll('line.nl-line-hit')
+        .data(lines, function (d) { return d.id; })
+        .join('line')
+        .attr('class', 'nl-line-hit')
+        .each(function (d) { lineCoords(this, d); })
+        .attr('stroke', 'transparent')
+        .attr('stroke-width', 14)
+        .style('cursor', 'pointer')
+        .on('click', function (event, d) {
+          event.stopPropagation();
+          NL.popover.open(data.cards[d.card] || null, event);
+        });
+
+      // Interface-name pills on top of the lines (prototype rPhys: one pill at
+      // t=.5 for a collapsed LAG, two at t=.38/.62 for a plain link). Each pill
+      // is a rounded rect sized to its text and follows dragged nodes.
+      var pillData = [];
+      lines.forEach(function (l) {
+        if (!l.source_label) {
+          return;
+        }
+        pillData.push({line: l, text: l.source_label, t: l.kind === 'lag' ? 0.5 : 0.38});
+        if (l.kind !== 'lag' && l.target_label) {
+          pillData.push({line: l, text: l.target_label, t: 0.62});
+        }
+      });
+      var pillSel = g.selectAll('g.nl-pill')
+        .data(pillData, function (d) { return d.line.id + ':' + d.t; })
+        .join('g')
+        .attr('class', 'nl-pill')
+        .style('cursor', 'pointer')
+        .on('click', function (event, d) {
+          event.stopPropagation();
+          NL.popover.open(data.cards[d.line.card] || null, event);
+        });
+      pillSel.append('rect')
+        .attr('class', 'nl-pill-bg')
+        .attr('height', 18)
+        .attr('rx', 9);
+      pillSel.append('text')
+        .attr('class', 'nl-pill-text')
         .attr('text-anchor', 'middle')
-        .text(function (d) { return d.source_label; });
-      if (lineLabelSel.size()) {
-        lineLabelSel.each(function (d) {
-          var p = pointOnLine(d, 0.25);
-          d3.select(this).attr('x', p[0]).attr('y', p[1] - 4);
+        .attr('dominant-baseline', 'central')
+        .text(function (d) { return d.text; });
+
+      function placePills() {
+        pillSel.each(function (d) {
+          var p = pointOnLine(d.line, d.t);
+          var text = d3.select(this).select('text');
+          var len = text.node() ? text.node().getComputedTextLength() : 40;
+          var w = len + 14;
+          d3.select(this).select('rect')
+            .attr('x', p[0] - w / 2)
+            .attr('y', p[1] - 9)
+            .attr('width', w);
+          text.attr('x', p[0]).attr('y', p[1]);
         });
       }
+      placePills();
 
-      // Drag nodes; on drag end optionally save positions.
+      // Warning badge (prototype's amber "!" circle) at the midpoint of lines
+      // that carry cable warnings.
+      var badgeSel = g.selectAll('g.nl-warn-badge')
+        .data(lines.filter(function (l) { return (l.warnings || []).length; }),
+              function (d) { return d.id; })
+        .join('g')
+        .attr('class', 'nl-warn-badge')
+        .style('cursor', 'pointer')
+        .on('click', function (event, d) {
+          event.stopPropagation();
+          NL.popover.open(data.cards[d.card] || null, event);
+        });
+      badgeSel.append('circle')
+        .attr('class', 'nl-warn-circle')
+        .attr('r', 9);
+      badgeSel.append('text')
+        .attr('class', 'nl-warn-text')
+        .attr('text-anchor', 'middle')
+        .attr('dominant-baseline', 'central')
+        .text('!');
+
+      function placeBadges() {
+        badgeSel.each(function (l) {
+          var p = pointOnLine(l, 0.5);
+          d3.select(this).select('circle').attr('cx', p[0] + 16).attr('cy', p[1]);
+          d3.select(this).select('text').attr('x', p[0] + 16).attr('y', p[1]);
+        });
+      }
+      placeBadges();
+
+      function repositionOverlays() {
+        lineSel.each(function (l) { lineCoords(this, l); });
+        hitSel.each(function (l) { lineCoords(this, l); });
+        placePills();
+        placeBadges();
+      }
+
+      // Drag nodes; on drag end optionally save positions. Everything anchored
+      // to a segment (lines, hit lines, pills, badges) follows the drag.
       nodeSel.call(d3.drag()
         .on('drag', function (event, d) {
           var p = positions[d.id];
@@ -221,11 +377,7 @@
           var dim = dimsOf(d);
           d3.select(this).attr('transform',
             'translate(' + (p[0] - dim.w / 2) + ',' + (p[1] - dim.h / 2) + ')');
-          lineSel.each(function (l) { lineCoords(this, l); });
-          lineLabelSel.each(function (l) {
-            var pt = pointOnLine(l, 0.25);
-            d3.select(this).attr('x', pt[0]).attr('y', pt[1] - 4);
-          });
+          repositionOverlays();
         })
         .on('end', function () {
           if (state.savePositions) {
@@ -245,10 +397,6 @@
           NL.rerender();
           return;
         }
-        NL.popover.open(data.cards[d.card] || null, event);
-      });
-      lineSel.on('click', function (event, d) {
-        event.stopPropagation();
         NL.popover.open(data.cards[d.card] || null, event);
       });
       svg.on('click', function () {

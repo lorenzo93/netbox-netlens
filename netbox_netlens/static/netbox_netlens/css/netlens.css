@@ -162,9 +162,41 @@
   fill: var(--nl-muted);
 }
 
-.nl-bar-label {
-  font-size: 12px;
+/* Interface-name pills on links (prototype rPhys .box/.ts pills). */
+.nl-pill text {
+  font-size: 11px;
   fill: var(--nl-text);
+}
+
+.nl-pill .nl-pill-bg {
+  fill: var(--nl-pop-bg);
+  stroke: var(--nl-pop-border);
+  stroke-width: 0.5;
+}
+
+/* Warning badge on links with warnings (prototype's amber "!" circle). */
+.nl-warn-circle {
+  fill: var(--nl-warn);
+  stroke: var(--nl-warn);
+}
+
+.nl-warn-text {
+  font-size: 13px;
+  font-weight: 600;
+  fill: light-dark(#ffffff, #1f2937);
+}
+
+/* VLAN chip buttons (prototype .chip): the selected one is highlighted. */
+.nl-chip {
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 13px;
+}
+
+.nl-chip.nl-chip-on {
+  background: var(--nl-text);
+  color: var(--nl-pop-bg);
+  border-color: var(--nl-text);
 }
 
 .node {

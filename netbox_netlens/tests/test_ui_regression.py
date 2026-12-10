@@ -211,7 +211,7 @@ class LineLabelsFollowDragTest(BrowserUITestCase):
 
     def test_dragging_node_moves_attached_line_labels(self):
         page = self.page
-        before = page.evaluate("""[...document.querySelectorAll('text.nl-line-label')]
+        before = page.evaluate("""[...document.querySelectorAll('.nl-pill text')]
             .map(t => [t.textContent, +t.getAttribute('x'), +t.getAttribute('y')])""")
         self.assertGreater(len(before), 0, 'expected interface labels')
 
@@ -225,7 +225,7 @@ class LineLabelsFollowDragTest(BrowserUITestCase):
         page.mouse.up()
         page.wait_for_timeout(300)
 
-        after = page.evaluate("""[...document.querySelectorAll('text.nl-line-label')]
+        after = page.evaluate("""[...document.querySelectorAll('.nl-pill text')]
             .map(t => [t.textContent, +t.getAttribute('x'), +t.getAttribute('y')])""")
         self.assertEqual(len(before), len(after))
         moved = [a for a, b in zip(before, after) if a[1] != b[1] or a[2] != b[2]]
@@ -243,13 +243,112 @@ class LineLabelsFollowDragTest(BrowserUITestCase):
             return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
           }
           let worst = 0;
-          for (const t of document.querySelectorAll('text.nl-line-label')) {
+          for (const t of document.querySelectorAll('.nl-pill text')) {
             const x = +t.getAttribute('x'), y = +t.getAttribute('y');
             worst = Math.max(worst, Math.min(...lines.map(l => dist(x, y, l[0], l[1], l[2], l[3]))));
           }
           return worst;
         })()""")
         self.assertLess(worst, 20, 'a line label drifted off its line after the drag')
+
+
+class VlanChipHighlightTest(BrowserUITestCase):
+    """Reported bug: VLAN chips did nothing in the single visualization —
+    clicking a chip must highlight the links carrying that VLAN and dim the
+    rest (prototype rPhys semantics), on ONE canvas (no bar diagram)."""
+
+    def setUp(self):
+        super().setUp()
+        # The chip state is page-local; start each test from a clean page so
+        # the selection cannot leak between tests.
+        self.page.goto(BASE_URL + '/plugins/netlens/?site=rome-dc')
+        self.page.click('#netlens-tab-drawing')
+        self.page.wait_for_selector('#netlens-canvas svg g.node', state='attached', timeout=20000)
+        self.page.wait_for_timeout(300)
+
+    def test_chip_click_highlights_carried_links_and_dims_the_rest(self):
+        page = self.page
+        chips = page.query_selector_all('#netlens-vlan-chips .nl-chip')
+        self.assertGreaterEqual(len(chips), 2,
+                                'expected an All-VLANs chip plus per-VLAN chips')
+        # No Physical/Logical bar diagram anywhere in the UI.
+        self.assertEqual(page.evaluate(
+            "document.querySelectorAll('#netlens-canvas svg g.bar').length"), 0,
+            'the logical bar diagram is back in the UI')
+
+        # Pick the first per-VLAN chip and read its VID.
+        chip = None
+        vid = None
+        for c in chips:
+            v = c.get_attribute('data-vid')
+            if v:
+                chip = c
+                vid = v
+                break
+        self.assertIsNotNone(chip, 'expected per-VLAN chips with data-vid')
+
+        chip.click()
+        page.wait_for_timeout(300)
+        # The chip carries the VLAN's color in its border; the carried lines
+        # must be painted with exactly that color.
+        chip_color = chip.evaluate('el => getComputedStyle(el).borderColor')
+        state = page.evaluate("""([chipColor]) => {
+          const lines = [...document.querySelectorAll('#netlens-canvas svg line.nl-line')];
+          const selected = window.NetLens.state.selectedVlan;
+          let paintedWithVlanColor = 0;
+          lines.forEach(l => {
+            if (getComputedStyle(l).stroke === chipColor) { paintedWithVlanColor += 1; }
+          });
+          const widths = lines.map(l => +l.getAttribute('stroke-width'));
+          const opacities = lines.map(l => +l.getAttribute('opacity'));
+          const chipOn = [...document.querySelectorAll('#netlens-vlan-chips .nl-chip')]
+            .filter(c => c.classList.contains('nl-chip-on')).length;
+          return {selected, paintedWithVlanColor, widths, opacities, chipOn,
+                  lines: lines.length};
+        }""", [chip_color])
+        self.assertEqual(state['selected'], 'vlan:' + vid)
+        self.assertEqual(state['lines'], len(state['opacities']))
+        # The selected chip is highlighted...
+        self.assertEqual(state['chipOn'], 1)
+        # ...carried lines are painted with the VLAN color...
+        self.assertGreater(state['paintedWithVlanColor'], 0,
+                           'no line got the VLAN color when its chip was clicked')
+        # ...non-carrying lines are dimmed to 0.15...
+        self.assertTrue(any(o == 0.15 for o in state['opacities']),
+                        'non-carrying lines were not dimmed')
+        # ...and carried lines are at least 3px wide.
+        self.assertTrue(all(w >= 3 for w, o in zip(state['widths'], state['opacities'])
+                            if o == 1), 'highlighted line is thinner than 3px')
+
+        # Clicking the same chip again clears the selection.
+        chip.click()
+        page.wait_for_timeout(300)
+        cleared = page.evaluate("""(() => {
+          const opacities = [...document.querySelectorAll('#netlens-canvas svg line.nl-line')]
+            .map(l => +l.getAttribute('opacity'));
+          return {selected: window.NetLens.state.selectedVlan,
+                  allVisible: opacities.every(o => o === 1)};
+        })()""")
+        self.assertIsNone(cleared['selected'])
+        self.assertTrue(cleared['allVisible'], 'lines stayed dimmed after deselecting')
+
+    def test_chip_selection_persists_in_url_and_reload(self):
+        page = self.page
+        chips = page.query_selector_all('#netlens-vlan-chips .nl-chip')
+        chip = next((c for c in chips if c.get_attribute('data-vid')), None)
+        self.assertIsNotNone(chip)
+        chip.click()
+        page.wait_for_timeout(200)
+        self.assertIn('vlan=', page.evaluate('window.location.search'))
+        page.reload()
+        page.wait_for_selector('#netlens-canvas svg g.node', state='attached', timeout=20000)
+        page.click('#netlens-tab-drawing')
+        page.wait_for_selector('#netlens-canvas svg line.nl-line', state='attached', timeout=20000)
+        page.wait_for_timeout(300)
+        dimmed = page.evaluate("""[...document.querySelectorAll('#netlens-canvas svg line.nl-line')]
+            .filter(l => +l.getAttribute('opacity') === 0.15).length""")
+        self.assertGreaterEqual(dimmed, 1,
+                                'VLAN selection from the URL did not re-apply after reload')
 
 
 class PopoverTooltipTest(BrowserUITestCase):

@@ -5,6 +5,7 @@ from django.utils.translation import gettext as _
 
 from netbox_netlens.graph import TIER_COLORS
 from netbox_netlens.graph.checks import cable_checks
+from netbox_netlens.graph.colors import vlan_color
 from netbox_netlens.graph.grouping import group_end_devices
 from netbox_netlens.graph.options import icon_for, is_switch, tier_for
 from netbox_netlens.graph.speed import lag_width, parse_speed, width_for
@@ -58,6 +59,13 @@ def build_physical(data):
     nodes = []
     lines = []
 
+    # --- per-node VLAN sets (for the chip highlight/dim in the single view) --------
+    # Same rules the logical view uses (untagged + tagged + q-in-q SVLAN), so a
+    # selected VLAN chip dims the nodes and links that do not carry it, exactly
+    # like the prototype's Physical view.
+    from netbox_netlens.graph.assembly import _node_vlan_sets as _nl_sets
+    node_vlan_pks = _nl_sets(data, ifaces=list(data.interfaces))
+
     # --- device nodes ----------------------------------------------------------
     for dev in data.devices:
         tier = tier_for(dev)
@@ -73,7 +81,7 @@ def build_physical(data):
             'unconnected': False,
             'frame': None,
             'group': None,
-            'vlans': [],
+            'vlans': sorted(f'vlan:{pk}' for pk in node_vlan_pks.get(f'device:{dev.pk}', ())),
             'ip_by_vlan': {},
             'primary_ip': str(dev.primary_ip4.address) if dev.primary_ip4 else (
                 str(dev.primary_ip6.address) if dev.primary_ip6 else ''),
@@ -162,7 +170,12 @@ def build_physical(data):
         for node in nodes:
             node['frame'] = _frame_for(node, frames)
 
-    result = _finalize(data, nodes, lines, bars=[], memberships=[], vlans=[],
+    # --- the chip list (single-visualization view) --------------------------------
+    # The VLAN chips highlight/dim links and nodes exactly like the prototype's
+    # Physical view, so they must exist here too: one per VLAN any node carries.
+    vlans_out = _chip_list(data, node_vlan_pks)
+
+    result = _finalize(data, nodes, lines, bars=[], memberships=[], vlans=vlans_out,
                        frames=frames, groups=groups)
     return result
 
@@ -296,6 +309,29 @@ def _frames(data, nodes):
             seen.add(frame_id)
             frames.append({'id': frame_id, 'kind': 'site', 'label': label})
     return frames
+
+
+def _chip_list(data, node_vlan_pks):
+    """One chip entry per VLAN a node actually carries (prototype chip order)."""
+    from netbox_netlens.graph.colors import vlan_color
+
+    carried_pks = set()
+    for pks in node_vlan_pks.values():
+        carried_pks |= set(pks)
+    by_pk = {v.pk: v for v in data.vlans}
+    chips = []
+    for pk in sorted(carried_pks):
+        vlan = by_pk.get(pk)
+        if vlan is None:
+            continue
+        chips.append({
+            'id': f'vlan:{vlan.pk}',
+            'vid': vlan.vid,
+            'name': vlan.name,
+            'color': vlan_color(vlan.vid),
+            'prefix_card': None,
+        })
+    return chips
 
 
 def _frame_for(node, frames):
