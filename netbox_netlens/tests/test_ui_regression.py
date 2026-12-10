@@ -1,25 +1,30 @@
-"""Regression tests for UI problems reported by the user.
+"""Browser regression tests for the NetLens drawing (Playwright, headless Chromium).
 
-Each test pins one reported bug so it cannot silently come back:
+Each test pins a reported or reviewed UI bug so it cannot silently come back:
 
-1. Links must terminate at the node **box**, not at the icon/image.
-2. Filters live in their own tab; pressing "Apply" must jump to the drawing tab.
-3. Interface-name labels on links must follow a dragged node.
-4. Clicking a node/line must open the small tooltip-style popover (`.nl-pop`),
-   not a sidebar (offcanvas).
+* dragged nodes must keep their position when a VLAN chip, a toggle or a
+  group expansion redraws the canvas (they used to snap back), and the zoom
+  must survive those redraws;
+* links end on the box border; labels fit inside their boxes; icons are
+  tinted (they were black, invisible in dark mode); pills do not overlap;
+* a collapsed group is linked to its switch;
+* the filters tab, Apply, unchecked options (sent as 0) and scope links;
+* the floating popover (not a sidebar), Escape, selection highlight;
+* saved positions survive a reload and Reset positions restores the layout;
+* zoom buttons and Fit; the findings list jumps to the object; SVG export;
+* the page works at phone, tablet, laptop and desktop sizes.
 
-The tests drive a real headless browser via Playwright against the dev server;
-they are skipped automatically when it is not reachable.
+They run against the dev server (NETLENS_BASE_URL, default
+http://127.0.0.1:8000) and its database, which must contain the sample
+networks (`manage.py netlens_load_sample --campus`). They are skipped when
+the server is not reachable.
 """
+import json
 import os
 import unittest
 
-from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import SimpleTestCase
 
-from netbox_netlens.tests.sample import build_sample_network
-
-# Where the dev server lives (override with NETLENS_BASE_URL).
 BASE_URL = os.environ.get('NETLENS_BASE_URL', 'http://127.0.0.1:8000')
 USERNAME = os.environ.get('NETLENS_USER', 'probe12')
 PASSWORD = os.environ.get('NETLENS_PASSWORD', 'admin')
@@ -29,11 +34,29 @@ try:
 except ImportError:  # pragma: no cover
     sync_playwright = None
 
-# Django's async guard (django.utils.asyncio.async_unsafe) raises
-# SynchronousOnlyOperation whenever sync DB access happens with an asyncio event
-# loop running in the thread. Playwright's sync API runs on greenlets, which
-# counts as a running loop, so the tests set DJANGO_ALLOW_ASYNC_UNSAFE — the
-# documented escape hatch the guard itself checks.
+# The django-debug-toolbar of the dev server can cover the page; hide it.
+HIDE_DEBUG_TOOLBAR = """
+document.addEventListener('DOMContentLoaded', () => {
+  const s = document.createElement('style');
+  s.textContent = '#djDebug, #djDebugRoot { display: none !important; }';
+  document.head.appendChild(s);
+});
+"""
+
+READY = """() => window.NetLens && NetLens.currentData &&
+  document.querySelectorAll('#netlens-canvas g.node').length > 0 &&
+  Object.keys(NetLens.physical._positions()).length > 0"""
+
+# Node box in layer coordinates + its label/text metrics, by node id.
+NODES_JS = """() => [...document.querySelectorAll('#netlens-canvas g.node')].map(g => {
+  const m = (g.getAttribute('transform') || '').match(/translate\\(([-\\d.e]+)[ ,]+([-\\d.e]+)\\)/);
+  const r = g.querySelector('rect');
+  const t = g.querySelector('.nl-node-label');
+  const tb = t.getBBox();
+  return {id: g.dataset.id, label: t.textContent, x: +m[1], y: +m[2],
+          w: +r.getAttribute('width'), h: +r.getAttribute('height'),
+          textRight: tb.x + tb.width, cls: g.getAttribute('class')};
+})"""
 
 
 def _server_reachable():
@@ -45,60 +68,30 @@ def _server_reachable():
         return False
 
 
-def _browser_page():
-    """Log in and return (playwright, browser, page) on the topology view."""
-    pw = sync_playwright().start()
-    browser = pw.chromium.launch()
-    page = browser.new_page(viewport={'width': 1600, 'height': 1000})
-    page.goto(BASE_URL + '/login/?next=/plugins/netlens/')
-    page.fill('input[name="username"]', USERNAME)
-    page.fill('input[name="password"]', PASSWORD)
-    page.click('button[type="submit"]')
-    page.wait_for_load_state('networkidle')
-    page.goto(BASE_URL + '/plugins/netlens/?site=rome-dc')
-    page.click('#netlens-tab-drawing')
-    page.wait_for_selector('#netlens-canvas svg g.node', state='attached', timeout=20000)
-    page.wait_for_timeout(300)
-    return pw, browser, page
+class BrowserTestCase(SimpleTestCase):
+    """Logs in once; every test gets a fresh browser context (own viewport)."""
 
-
-def _seed_sample_network():
-    """Create the sample network in the test database (idempotent)."""
-    user = get_user_model().objects.create_user(username='ui-viewer', password='pass')
-    user.is_superuser = True
-    user.save()
-    build_sample_network()
-
-
-def _async_unsafe(enabled):
-    """Set/unset the documented Django escape hatch for sync DB access under
-    an asyncio loop (Playwright's sync API runs on greenlets)."""
-    if enabled:
-        os.environ['DJANGO_ALLOW_ASYNC_UNSAFE'] = 'true'
-    else:
-        os.environ.pop('DJANGO_ALLOW_ASYNC_UNSAFE', None)
-
-
-class BrowserUITestCase(TestCase):
-    """Base for the Playwright-driven DOM regression tests."""
-
-    databases = {'default'}
-
-    def setUp(self):
-        # Must be set before any DB access: Playwright's sync API runs an
-        # asyncio loop in this thread and Django's async guard would otherwise
-        # raise SynchronousOnlyOperation on the transaction wrapper.
-        _async_unsafe(True)
-        super().setUp()
+    viewport = {'width': 1600, 'height': 1000}
 
     @classmethod
     def setUpClass(cls):
-        _async_unsafe(True)
         super().setUpClass()
+        if sync_playwright is None:
+            raise unittest.SkipTest('playwright is not installed')
         if not _server_reachable():
             raise unittest.SkipTest('dev server not reachable at %s' % BASE_URL)
-        _seed_sample_network()
-        cls.pw, cls.browser, cls.page = _browser_page()
+        cls.pw = sync_playwright().start()
+        cls.browser = cls.pw.chromium.launch()
+        ctx = cls.browser.new_context()
+        ctx.add_init_script(HIDE_DEBUG_TOOLBAR)
+        page = ctx.new_page()
+        page.goto(BASE_URL + '/login/')
+        page.fill('input[name="username"]', USERNAME)
+        page.fill('input[name="password"]', PASSWORD)
+        page.click('button[type="submit"]')
+        page.wait_for_load_state('networkidle')
+        cls.storage = ctx.storage_state()
+        ctx.close()
 
     @classmethod
     def tearDownClass(cls):
@@ -109,293 +102,541 @@ class BrowserUITestCase(TestCase):
             pass
         super().tearDownClass()
 
+    def setUp(self):
+        self.ctx = self.browser.new_context(viewport=self.viewport, storage_state=self.storage)
+        self.ctx.add_init_script(HIDE_DEBUG_TOOLBAR)
+        self.page = self.ctx.new_page()
+        self.errors = []
+        self.page.on('pageerror', lambda err: self.errors.append(str(err)))
 
-class LineTerminatesAtBoxTest(BrowserUITestCase):
-    """Reported bug: links started from the image instead of the box border."""
+    def tearDown(self):
+        self.ctx.close()
+        self.assertEqual(self.errors, [], 'JavaScript errors on the page')
 
-    def test_line_ends_on_box_border_not_at_center(self):
-        page = self.page
-        # For every visible line, at least one endpoint must sit on the border
-        # of its endpoint node boxes (not at the node center / icon).
-        result = page.evaluate("""(() => {
-          const nodes = [...document.querySelectorAll('#netlens-canvas svg g.node')]
-            .map(g => { const t = g.getAttribute('transform') || '';
-                        const m = t.match(/translate\\(([-\\d.]+)[, ]+([-\\d.]+)\\)/);
-                        const r = g.querySelector('rect');
-                        return m && r ? {x: +m[1], y: +m[2], w: +r.getAttribute('width'),
-                                         h: +r.getAttribute('height')} : null; })
-            .filter(Boolean);
-          const lines = [...document.querySelectorAll('#netlens-canvas svg line.nl-line')]
-            .map(l => [+l.getAttribute('x1'), +l.getAttribute('y1'),
-                       +l.getAttribute('x2'), +l.getAttribute('y2')]);
-          function onBorder(pt, box) {
-            const x = pt[0], y = pt[1];
-            const left = Math.abs(x - box.x) < 0.5, right = Math.abs(x - (box.x + box.w)) < 0.5;
-            const top = Math.abs(y - box.y) < 0.5, bottom = Math.abs(y - (box.y + box.h)) < 0.5;
-            const withinX = x >= box.x - 0.5 && x <= box.x + box.w + 0.5;
-            const withinY = y >= box.y - 0.5 && y <= box.y + box.h + 0.5;
-            return (left || right ? withinY : false) || (top || bottom ? withinX : false);
-          }
-          // A line endpoint that is exactly at a node center means the old
-          // center-anchored geometry is back.
-          function atCenter(pt) {
-            return nodes.some(box => Math.abs(pt[0] - (box.x + box.w / 2)) < 0.5 &&
-                                     Math.abs(pt[1] - (box.y + box.h / 2)) < 0.5);
-          }
-          let centerAnchored = 0, borderAnchored = 0;
-          for (const line of lines) {
-            if (atCenter([line[0], line[1]]) || atCenter([line[2], line[3]])) {
-              centerAnchored += 1;
-            } else if (nodes.some(box => onBorder([line[0], line[1]], box)) ||
-                       nodes.some(box => onBorder([line[2], line[3]], box))) {
-              borderAnchored += 1;
+    # --- helpers -------------------------------------------------------------
+    def open(self, query='site=rome-dc', wait=True):
+        self.page.goto(BASE_URL + '/plugins/netlens/?' + query)
+        if wait:
+            self.page.wait_for_function(READY, timeout=20000)
+            self.page.wait_for_timeout(250)
+
+    def require_site(self, slug):
+        resp = self.page.request.get(BASE_URL + '/api/plugins/netlens/graph/?count_only=1&site=' + slug)
+        if resp.status != 200 or not resp.json().get('device_count'):
+            self.skipTest('site %s not loaded (manage.py netlens_load_sample --campus)' % slug)
+
+    def nodes(self):
+        return self.page.evaluate(NODES_JS)
+
+    def positions(self):
+        return self.page.evaluate('() => JSON.parse(JSON.stringify(NetLens.physical._positions()))')
+
+    def node_center(self, node_id):
+        box = self.page.locator('#netlens-canvas g.node[data-id="%s"] rect' % node_id).bounding_box()
+        return box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+
+    def node_id(self, label):
+        return next(n['id'] for n in self.nodes() if n['label'] == label)
+
+    def drag(self, node_id, dx, dy):
+        x, y = self.node_center(node_id)
+        self.page.mouse.move(x, y)
+        self.page.mouse.down()
+        self.page.mouse.move(x + dx, y + dy, steps=8)
+        self.page.mouse.up()
+        self.page.wait_for_timeout(150)
+
+    def zoom_transform(self):
+        return self.page.evaluate(
+            "() => document.querySelector('#netlens-canvas .zoom-layer').getAttribute('transform')")
+
+    def click_chip(self, index=0):
+        chips = self.page.query_selector_all('#netlens-vlan-chips .nl-chip[data-vid]')
+        chips[index].click()
+        self.page.wait_for_timeout(150)
+        return chips[index]
+
+
+class PositionsSurviveRedrawTest(BrowserTestCase):
+    """Reported bug: changing the VLAN put moved items back where they were."""
+
+    def assertSamePosition(self, before, after, msg):
+        self.assertAlmostEqual(before[0], after[0], delta=0.5, msg=msg)
+        self.assertAlmostEqual(before[1], after[1], delta=0.5, msg=msg)
+
+    def test_dragged_node_keeps_position_through_every_redraw(self):
+        self.open()
+        node = self.node_id('acc-2')
+        start = self.positions()[node]
+        self.drag(node, 160, 70)
+        moved = self.positions()[node]
+        self.assertGreater(abs(moved[0] - start[0]) + abs(moved[1] - start[1]), 50, 'drag did not move the node')
+
+        transform = self.zoom_transform()
+        self.click_chip(0)
+        self.assertSamePosition(moved, self.positions()[node], 'VLAN chip moved the node back')
+        self.assertEqual(transform, self.zoom_transform(), 'VLAN chip reset the zoom')
+        # ...and the DOM agrees with the store
+        dom = next(n for n in self.nodes() if n['id'] == node)
+        self.assertAlmostEqual(dom['x'] + dom['w'] / 2, moved[0], delta=0.5)
+
+        self.page.click('#netlens-vlan-chips .nl-chip:not([data-vid])')  # All VLANs
+        self.page.wait_for_timeout(100)
+        self.assertSamePosition(moved, self.positions()[node], '"All VLANs" moved the node back')
+
+        self.page.click('label[for="netlens-if-names"]')
+        self.page.wait_for_timeout(100)
+        self.assertSamePosition(moved, self.positions()[node], 'interface-name toggle moved the node')
+        self.page.click('label[for="netlens-ips"]')
+        self.page.wait_for_timeout(100)
+        self.assertSamePosition(moved, self.positions()[node], 'IP toggle moved the node')
+
+        others = {k: v for k, v in self.positions().items() if not k.startswith('group')}
+        self.page.click('#netlens-canvas g.node.nl-group')
+        self.page.wait_for_timeout(150)
+        after_expand = self.positions()
+        for nid, pos in others.items():
+            self.assertSamePosition(pos, after_expand[nid], 'expanding a group moved %s' % nid)
+        self.page.click('#netlens-collapse-groups')
+        self.page.wait_for_timeout(150)
+        self.assertSamePosition(moved, self.positions()[node], 'collapsing groups moved the node')
+
+    def test_labels_follow_a_dragged_node(self):
+        self.open()
+        node = self.node_id('acc-2')
+        lines = self.page.evaluate("""(id) => NetLens.currentData.lines
+            .filter(l => l.source === id || l.target === id).map(l => l.id)""", node)
+        self.assertTrue(lines)
+        before = self.page.evaluate("""() => [...document.querySelectorAll('g.nl-pill')]
+            .map(p => p.getAttribute('transform'))""")
+        self.drag(node, 120, 90)
+        after = self.page.evaluate("""() => [...document.querySelectorAll('g.nl-pill')]
+            .map(p => p.getAttribute('transform'))""")
+        self.assertNotEqual(before, after, 'no pill moved with its node')
+        # every visible pill still sits on its link (within a few px)
+        worst = self.page.evaluate("""() => {
+          let worst = 0;
+          document.querySelectorAll('g.nl-pill').forEach(p => {
+            if (p.style.display === 'none') return;
+            const id = p.__data__.line.id;
+            const path = document.querySelector('path.nl-line[data-id="' + CSS.escape(id) + '"]');
+            const m = p.getAttribute('transform').match(/translate\\(([-\\d.e]+),([-\\d.e]+)\\)/);
+            const x = +m[1], y = +m[2];
+            const len = path.getTotalLength();
+            let best = Infinity;
+            for (let i = 0; i <= 200; i++) {
+              const q = path.getPointAtLength(len * i / 200);
+              best = Math.min(best, Math.hypot(q.x - x, q.y - y));
             }
+            worst = Math.max(worst, best);
+          });
+          return worst;
+        }""")
+        self.assertLess(worst, 4, 'a pill drifted off its link after the drag')
+
+
+class DrawingTest(BrowserTestCase):
+    def test_links_end_on_the_box_border(self):
+        self.open()
+        result = self.page.evaluate("""() => {
+          const boxes = {};
+          document.querySelectorAll('#netlens-canvas g.node').forEach(g => {
+            const m = g.getAttribute('transform').match(/translate\\(([-\\d.e]+)[ ,]+([-\\d.e]+)\\)/);
+            const r = g.querySelector('rect');
+            boxes[g.dataset.id] = {x: +m[1], y: +m[2], w: +r.getAttribute('width'), h: +r.getAttribute('height')};
+          });
+          function onBorder(p, b) {
+            const e = 0.6;
+            const inX = p[0] >= b.x - e && p[0] <= b.x + b.w + e;
+            const inY = p[1] >= b.y - e && p[1] <= b.y + b.h + e;
+            const vert = Math.abs(p[0] - b.x) < e || Math.abs(p[0] - b.x - b.w) < e;
+            const horiz = Math.abs(p[1] - b.y) < e || Math.abs(p[1] - b.y - b.h) < e;
+            return (vert && inY) || (horiz && inX);
           }
-          return {lines: lines.length, centerAnchored, borderAnchored};
-        })()""")
-        self.assertGreater(result['lines'], 0, 'expected rendered lines')
-        self.assertEqual(result['centerAnchored'], 0,
-                         'line endpoints are anchored at node centers (image geometry regressed)')
-        self.assertGreaterEqual(result['borderAnchored'], result['lines'] - 1,
-                                'lines should terminate at node box borders')
+          let bad = [];
+          let n = 0;
+          NetLens.currentData.lines.forEach(l => {
+            const path = document.querySelector('path.nl-line[data-id="' + CSS.escape(l.id) + '"]');
+            if (!path) return;
+            n += 1;
+            const nums = path.getAttribute('d').match(/-?[\\d.]+(e-?\\d+)?/g).map(Number);
+            const p1 = [nums[0], nums[1]], p2 = [nums[nums.length - 2], nums[nums.length - 1]];
+            if (!onBorder(p1, boxes[l.source]) || !onBorder(p2, boxes[l.target])) bad.push(l.id);
+          });
+          return {n, bad};
+        }""")
+        self.assertGreater(result['n'], 0)
+        self.assertEqual(result['bad'], [], 'links not ending on their node box borders')
+
+    def test_labels_fit_inside_their_boxes(self):
+        for site in ('rome-dc', 'milan-campus'):
+            self.require_site(site)
+            self.open('site=' + site)
+            overflowing = [n['label'] for n in self.nodes() if n['textRight'] > n['w'] - 4]
+            self.assertEqual(overflowing, [], '%s: labels overflow their box' % site)
+
+    def test_icons_are_tinted_not_black(self):
+        self.open()
+        fills = self.page.evaluate("""() => [...document.querySelectorAll('.nl-node-icon')]
+            .map(i => getComputedStyle(i).fill)""")
+        self.assertTrue(fills)
+        self.assertNotIn('rgb(0, 0, 0)', fills)
+
+    def test_collapsed_group_is_linked_to_its_switch(self):
+        self.open()
+        group = self.page.evaluate("() => NetLens.currentData.groups[0]")
+        path = self.page.query_selector('path.nl-line[data-id="groupline:%s"]' % group['id'])
+        self.assertIsNotNone(path, 'the collapsed group node has no link to its switch')
+
+    def test_visible_pills_do_not_overlap(self):
+        for site in ('rome-dc', 'milan-campus'):
+            self.require_site(site)
+            self.open('site=' + site)
+            overlaps = self.page.evaluate("""() => {
+              const rs = [...document.querySelectorAll('g.nl-pill')]
+                .filter(p => p.style.display !== 'none')
+                .map(p => p.querySelector('rect').getBoundingClientRect());
+              let n = 0;
+              for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) {
+                const a = rs[i], b = rs[j];
+                if (a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1) n++;
+              }
+              return {n, total: rs.length};
+            }""")
+            self.assertGreater(overlaps['total'], 0)
+            # Dense dual-homed fans may leave a couple of unavoidable touches.
+            self.assertLessEqual(overlaps['n'], max(2, overlaps['total'] // 20),
+                                 '%s: %d overlapping pills' % (site, overlaps['n']))
+
+    def test_same_tier_nodes_share_a_row(self):
+        self.require_site('milan-campus')
+        self.open('site=milan-campus')
+        pos = self.positions()
+        ids = {n['label']: n['id'] for n in self.nodes()}
+        core_a, core_b = pos[ids['milan-core-a']], pos[ids['milan-core-b']]
+        dist_1, dist_2 = pos[ids['milan-dist-1']], pos[ids['milan-dist-2']]
+        self.assertAlmostEqual(core_a[1], core_b[1], delta=1, msg='core switches are not on one row')
+        self.assertAlmostEqual(dist_1[1], dist_2[1], delta=1, msg='distribution switches are not on one row')
+        self.assertLess(core_a[1], dist_1[1], 'core must be above distribution')
+
+    def test_parallel_links_do_not_overlap(self):
+        self.require_site('milan-campus')
+        self.open('site=milan-campus')
+        ds = self.page.evaluate("""() => {
+          const ids = NetLens.currentData.nodes.filter(n => n.label.startsWith('milan-dist-')).map(n => n.id);
+          return NetLens.currentData.lines
+            .filter(l => ids.includes(l.source) && ids.includes(l.target))
+            .map(l => document.querySelector('path.nl-line[data-id="' + CSS.escape(l.id) + '"]').getAttribute('d'));
+        }""")
+        self.assertEqual(len(ds), 2)
+        self.assertNotEqual(ds[0], ds[1], 'parallel cables are drawn on top of each other')
 
 
-class FiltersTabTest(BrowserUITestCase):
-    """Reported bug: filters had to be a separate tab and Apply must jump to drawing."""
+class VlanChipTest(BrowserTestCase):
+    def test_chip_highlights_carriers_and_dims_the_rest(self):
+        self.open()
+        chip = self.click_chip(0)
+        vid = chip.get_attribute('data-vid')
+        state = self.page.evaluate("""() => {
+          const lines = [...document.querySelectorAll('#netlens-canvas path.nl-line')];
+          const chip = document.querySelector('#netlens-vlan-chips .nl-chip-on');
+          return {selected: NetLens.state.selectedVlan,
+                  chipColor: chip.style.borderColor,
+                  strokes: lines.map(l => getComputedStyle(l).stroke),
+                  widths: lines.map(l => +l.getAttribute('stroke-width')),
+                  opacities: lines.map(l => +l.getAttribute('opacity')),
+                  chipsOn: document.querySelectorAll('#netlens-vlan-chips .nl-chip-on').length};
+        }""")
+        self.assertEqual(state['selected'], 'vlan:' + vid)
+        self.assertEqual(state['chipsOn'], 1)
+        self.assertIn(state['chipColor'], state['strokes'], 'no link got the VLAN color')
+        self.assertIn(0.15, state['opacities'], 'non-carrying links were not dimmed')
+        self.assertTrue(all(w >= 3 for w, o in zip(state['widths'], state['opacities']) if o == 1))
 
-    def test_filters_in_own_tab_and_apply_opens_drawing(self):
-        page = self.page
-        # Reload with filters as the default tab.
-        page.goto(BASE_URL + '/plugins/netlens/?site=rome-dc')
-        page.wait_for_timeout(800)
-        active_tab = page.evaluate(
+        chip.click()  # same chip again clears
+        self.page.wait_for_timeout(150)
+        cleared = self.page.evaluate("""() => ({selected: NetLens.state.selectedVlan,
+          all: [...document.querySelectorAll('#netlens-canvas path.nl-line')]
+                 .every(l => +l.getAttribute('opacity') === 1)})""")
+        self.assertIsNone(cleared['selected'])
+        self.assertTrue(cleared['all'])
+
+    def test_selection_persists_in_url_and_reload(self):
+        self.open()
+        self.click_chip(0)
+        self.assertIn('vlan=', self.page.evaluate('location.search'))
+        self.page.reload()
+        self.page.wait_for_function(READY, timeout=20000)
+        dimmed = self.page.evaluate("""() => [...document.querySelectorAll('#netlens-canvas path.nl-line')]
+            .filter(l => +l.getAttribute('opacity') === 0.15).length""")
+        self.assertGreaterEqual(dimmed, 1)
+
+
+class PopoverTest(BrowserTestCase):
+    def test_node_click_opens_floating_card(self):
+        self.open()
+        self.assertEqual(self.page.evaluate("document.querySelectorAll('.offcanvas').length"), 0)
+        node = self.node_id('core-1')
+        x, y = self.node_center(node)
+        self.page.mouse.click(x, y)
+        self.page.wait_for_timeout(150)
+        state = self.page.evaluate("""() => {
+          const pop = document.getElementById('netlens-pop');
+          const wrap = document.querySelector('.nl-wrap').getBoundingClientRect();
+          const r = pop.getBoundingClientRect();
+          return {hidden: pop.hidden, width: r.width, position: getComputedStyle(pop).position,
+                  inside: r.left >= wrap.left && r.right <= wrap.right && r.top >= wrap.top && r.bottom <= wrap.bottom + 1,
+                  title: document.getElementById('netlens-pop-title').textContent,
+                  status: document.getElementById('netlens-pop-status').textContent,
+                  text: pop.textContent,
+                  selected: !!document.querySelector('g.node.nl-selected')};
+        }""")
+        self.assertFalse(state['hidden'])
+        self.assertEqual(state['width'], 320)
+        self.assertEqual(state['position'], 'absolute')
+        self.assertTrue(state['inside'], 'popover leaks out of the canvas')
+        self.assertEqual(state['title'], 'core-1')
+        self.assertEqual(state['status'], 'Active')
+        self.assertIn('acc-2 Te1/1', state['text'], 'interface peers missing from the card')
+        self.assertTrue(state['selected'], 'clicked node is not highlighted')
+
+        self.page.keyboard.press('Escape')
+        self.page.wait_for_timeout(100)
+        self.assertTrue(self.page.evaluate("document.getElementById('netlens-pop').hidden"))
+        self.assertFalse(self.page.evaluate("!!document.querySelector('g.node.nl-selected')"),
+                         'selection stayed after closing the card')
+
+    def test_line_click_opens_link_card(self):
+        self.open()
+        point = self.page.evaluate("""() => {
+          const l = NetLens.currentData.lines.find(l => l.kind === 'lag');
+          const path = document.querySelector('path.nl-line-hit[data-id="' + CSS.escape(l.id) + '"]')
+                    || document.querySelector('path.nl-line[data-id="' + CSS.escape(l.id) + '"]');
+          const p = path.getPointAtLength(path.getTotalLength() * 0.3);
+          const m = path.getScreenCTM();
+          return {x: m.a * p.x + m.c * p.y + m.e, y: m.b * p.x + m.d * p.y + m.f};
+        }""")
+        self.page.mouse.click(point['x'], point['y'])
+        self.page.wait_for_timeout(150)
+        text = self.page.evaluate("document.getElementById('netlens-pop').textContent")
+        self.assertIn('A side', text)
+        self.assertIn('Carries', text)
+        self.assertIn('VLAN 30 only on core-1 Po1', text)
+
+    def test_group_click_expands_and_collapse_restores(self):
+        self.open()
+        before = len(self.nodes())
+        self.page.click('#netlens-canvas g.node.nl-group')
+        self.page.wait_for_timeout(150)
+        expanded = len(self.nodes())
+        self.assertGreater(expanded, before)
+        self.assertTrue(self.page.is_visible('#netlens-collapse-groups'))
+        self.page.click('#netlens-collapse-groups')
+        self.page.wait_for_timeout(150)
+        self.assertEqual(len(self.nodes()), before)
+        self.assertFalse(self.page.is_visible('#netlens-collapse-groups'))
+
+
+class FiltersTest(BrowserTestCase):
+    def test_without_scope_the_filters_tab_opens_with_a_hint(self):
+        self.open('', wait=False)
+        self.page.wait_for_timeout(500)
+        active = self.page.evaluate(
             "document.querySelector('#netlens-tabs [data-nl-tab].active').getAttribute('data-nl-tab')")
-        self.assertEqual(active_tab, 'filters', 'filters must be the default tab')
-        # The drawing pane is hidden while filters are shown.
-        drawing_shown = page.evaluate(
-            "document.getElementById('netlens-pane-drawing').classList.contains('active')")
-        self.assertFalse(drawing_shown)
-        # Pressing Apply must switch to the drawing tab and render the graph.
-        page.click('#netlens-apply')
-        page.wait_for_selector('#netlens-canvas svg g.node', state='attached', timeout=20000)
-        active_tab = page.evaluate(
-            "document.querySelector('#netlens-tabs [data-nl-tab].active').getAttribute('data-nl-tab')")
-        self.assertEqual(active_tab, 'drawing', 'Apply must jump to the drawing tab')
-        # Regression (found via these tests): the client-side URL rebuild used
-        # to drop the `site` filter that was not a form field, leaving an
-        # empty scope. Apply must keep rendering the graph.
-        self.assertGreater(page.evaluate(
-            "document.querySelectorAll('#netlens-canvas svg g.node').length"), 0)
-        search = page.evaluate("window.location.search")
-        self.assertIn('site=rome-dc', search,
-                         'Apply dropped the site filter from the URL: ' + search)
+        self.assertEqual(active, 'filters')
+        self.page.click('#netlens-tab-drawing')
+        self.assertTrue(self.page.is_visible('#netlens-canvas .nl-message'))
 
-    def test_apply_after_narrowing_keeps_other_filters(self):
-        # Narrowing with a device search must not wipe the other URL filters;
-        # the rebuilt URL keeps both (regression of the client-side URL rebuild).
-        page = self.page
-        page.goto(BASE_URL + '/plugins/netlens/?site=rome-dc')
-        page.wait_for_timeout(800)
-        page.click('#netlens-tab-filters')
-        page.wait_for_timeout(300)
-        page.evaluate("document.querySelector('#netlens-filter-form input[name=\"q\"]').value='core-1'")
-        page.click('#netlens-apply')
-        page.wait_for_timeout(1500)
-        search = page.evaluate("window.location.search")
+    def test_a_link_with_a_scope_opens_on_the_drawing(self):
+        self.open()
+        active = self.page.evaluate(
+            "document.querySelector('#netlens-tabs [data-nl-tab].active').getAttribute('data-nl-tab')")
+        self.assertEqual(active, 'drawing')
+
+    def test_apply_keeps_url_filters_and_jumps_to_drawing(self):
+        self.open()
+        self.page.click('#netlens-tab-filters')
+        self.page.fill('#netlens-filter-form input[name="q"]', 'core-1')
+        self.page.click('#netlens-apply')
+        self.page.wait_for_function(READY, timeout=20000)
+        search = self.page.evaluate('location.search')
         self.assertIn('site=rome-dc', search)
         self.assertIn('q=core-1', search)
+        active = self.page.evaluate(
+            "document.querySelector('#netlens-tabs [data-nl-tab].active').getAttribute('data-nl-tab')")
+        self.assertEqual(active, 'drawing')
 
-
-class LineLabelsFollowDragTest(BrowserUITestCase):
-    """Reported bug: dragging a node left its interface labels behind."""
-
-    def test_dragging_node_moves_attached_line_labels(self):
-        page = self.page
-        before = page.evaluate("""[...document.querySelectorAll('.nl-pill text')]
-            .map(t => [t.textContent, +t.getAttribute('x'), +t.getAttribute('y')])""")
-        self.assertGreater(len(before), 0, 'expected interface labels')
-
-        # Drag the first device node (has an in-box label) well away.
-        node = page.query_selector('#netlens-canvas svg g.node:has(.nl-node-label)')
-        box = node.bounding_box()
-        cx, cy = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
-        page.mouse.move(cx, cy)
-        page.mouse.down()
-        page.mouse.move(cx + 200, cy + 100, steps=8)
-        page.mouse.up()
-        page.wait_for_timeout(300)
-
-        after = page.evaluate("""[...document.querySelectorAll('.nl-pill text')]
-            .map(t => [t.textContent, +t.getAttribute('x'), +t.getAttribute('y')])""")
-        self.assertEqual(len(before), len(after))
-        moved = [a for a, b in zip(before, after) if a[1] != b[1] or a[2] != b[2]]
-        self.assertGreaterEqual(len(moved), 1,
-                                'no interface label moved when its node was dragged')
-        # Every label that moved must still sit on its line: distance to the
-        # nearest visible line segment stays tiny.
-        worst = page.evaluate("""(() => {
-          const lines = [...document.querySelectorAll('#netlens-canvas svg line.nl-line')]
-            .map(l => [+l.getAttribute('x1'), +l.getAttribute('y1'),
-                       +l.getAttribute('x2'), +l.getAttribute('y2')]);
-          function dist(px, py, x1, y1, x2, y2) {
-            const dx = x2 - x1, dy = y2 - y1;
-            const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy || 1)));
-            return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
-          }
-          let worst = 0;
-          for (const t of document.querySelectorAll('.nl-pill text')) {
-            const x = +t.getAttribute('x'), y = +t.getAttribute('y');
-            worst = Math.max(worst, Math.min(...lines.map(l => dist(x, y, l[0], l[1], l[2], l[3]))));
-          }
-          return worst;
-        })()""")
-        self.assertLess(worst, 20, 'a line label drifted off its line after the drag')
-
-
-class VlanChipHighlightTest(BrowserUITestCase):
-    """Reported bug: VLAN chips did nothing in the single visualization —
-    clicking a chip must highlight the links carrying that VLAN and dim the
-    rest (prototype rPhys semantics), on ONE canvas (no bar diagram)."""
-
-    def setUp(self):
-        super().setUp()
-        # The chip state is page-local; start each test from a clean page so
-        # the selection cannot leak between tests.
-        self.page.goto(BASE_URL + '/plugins/netlens/?site=rome-dc')
-        self.page.click('#netlens-tab-drawing')
-        self.page.wait_for_selector('#netlens-canvas svg g.node', state='attached', timeout=20000)
+    def test_unchecked_option_is_sent_and_honoured(self):
+        # Unchecked boxes used to be dropped from the URL, so the server fell
+        # back to the default (on) and end devices could never be hidden.
+        self.open()
+        self.assertIn('ap-1', [n['label'] for n in self.nodes()])
+        self.page.click('#netlens-tab-filters')
+        box = self.page.locator('#netlens-filter-form input[type="checkbox"][name="show_end_devices"]')
+        if box.is_checked():
+            box.uncheck()
+        self.page.click('#netlens-apply')
         self.page.wait_for_timeout(300)
+        self.page.wait_for_function(READY, timeout=20000)
+        self.assertIn('show_end_devices=0', self.page.evaluate('location.search'))
+        labels = [n['label'] for n in self.nodes()]
+        self.assertNotIn('ap-1', labels, 'end devices still drawn with the option off')
+        self.assertIn('core-1', labels)
 
-    def test_chip_click_highlights_carried_links_and_dims_the_rest(self):
-        page = self.page
-        chips = page.query_selector_all('#netlens-vlan-chips .nl-chip')
-        self.assertGreaterEqual(len(chips), 2,
-                                'expected an All-VLANs chip plus per-VLAN chips')
-        # No Physical/Logical bar diagram anywhere in the UI.
-        self.assertEqual(page.evaluate(
-            "document.querySelectorAll('#netlens-canvas svg g.bar').length"), 0,
-            'the logical bar diagram is back in the UI')
 
-        # Pick the first per-VLAN chip and read its VID.
-        chip = None
-        vid = None
-        for c in chips:
-            v = c.get_attribute('data-vid')
-            if v:
-                chip = c
-                vid = v
-                break
-        self.assertIsNotNone(chip, 'expected per-VLAN chips with data-vid')
+class SavedPositionsTest(BrowserTestCase):
+    def tearDown(self):
+        # Leave the dev user as we found it.
+        token = self.page.evaluate('window.CSRF_TOKEN')
+        headers = {'X-CSRFToken': token, 'Content-Type': 'application/json'}
+        self.page.request.delete(BASE_URL + '/api/plugins/netlens/layouts/physical/', headers=headers)
+        self.page.request.put(BASE_URL + '/api/plugins/netlens/preferences/', headers=headers,
+                              data=json.dumps({'save_positions': False}))
+        super().tearDown()
 
-        chip.click()
-        page.wait_for_timeout(300)
-        # The chip carries the VLAN's color in its border; the carried lines
-        # must be painted with exactly that color.
-        chip_color = chip.evaluate('el => getComputedStyle(el).borderColor')
-        state = page.evaluate("""([chipColor]) => {
-          const lines = [...document.querySelectorAll('#netlens-canvas svg line.nl-line')];
-          const selected = window.NetLens.state.selectedVlan;
-          let paintedWithVlanColor = 0;
-          lines.forEach(l => {
-            if (getComputedStyle(l).stroke === chipColor) { paintedWithVlanColor += 1; }
+    def test_positions_survive_reload_and_reset_restores_layout(self):
+        self.open()
+        node = self.node_id('fw-1')
+        auto = self.positions()[node]
+        self.page.click('#netlens-layout-menu')
+        self.page.click('label[for="netlens-save-positions"]')
+        self.page.keyboard.press('Escape')
+        self.drag(node, -140, 80)
+        moved = self.positions()[node]
+        self.page.wait_for_timeout(1500)  # debounced save
+        self.page.reload()
+        self.page.wait_for_function(READY, timeout=20000)
+        self.assertTrue(self.page.evaluate("document.getElementById('netlens-save-positions').checked"),
+                        'the Save positions preference was not remembered')
+        again = self.positions()[node]
+        self.assertAlmostEqual(again[0], moved[0], delta=0.5)
+        self.assertAlmostEqual(again[1], moved[1], delta=0.5)
+
+        self.page.click('#netlens-layout-menu')
+        self.page.click('#netlens-reset-positions')
+        self.page.wait_for_timeout(800)
+        reset = self.positions()[node]
+        self.assertAlmostEqual(reset[0], auto[0], delta=0.5)
+        self.assertAlmostEqual(reset[1], auto[1], delta=0.5)
+        saved = self.page.request.get(BASE_URL + '/api/plugins/netlens/layouts/physical/').json()
+        self.assertEqual(saved['positions'], {})
+
+
+class ZoomTest(BrowserTestCase):
+    def scale(self):
+        return self.page.evaluate("() => d3.zoomTransform(document.querySelector('#netlens-canvas svg')).k")
+
+    def test_zoom_buttons_and_fit(self):
+        self.open()
+        k0 = self.scale()
+        self.assertLessEqual(k0, 1.25 + 1e-6, 'small drawings must not be blown up')
+        self.page.click('#netlens-zoom-in')
+        self.page.wait_for_timeout(350)
+        self.assertGreater(self.scale(), k0 * 1.2)
+        self.page.click('#netlens-fit')
+        self.page.wait_for_timeout(450)
+        self.assertAlmostEqual(self.scale(), k0, places=3)
+        inside = self.page.evaluate("""() => {
+          const c = document.querySelector('#netlens-canvas svg').getBoundingClientRect();
+          return [...document.querySelectorAll('#netlens-canvas g.node rect')].every(r => {
+            const b = r.getBoundingClientRect();
+            return b.left >= c.left - 1 && b.right <= c.right + 1 && b.top >= c.top - 1 && b.bottom <= c.bottom + 1;
           });
-          const widths = lines.map(l => +l.getAttribute('stroke-width'));
-          const opacities = lines.map(l => +l.getAttribute('opacity'));
-          const chipOn = [...document.querySelectorAll('#netlens-vlan-chips .nl-chip')]
-            .filter(c => c.classList.contains('nl-chip-on')).length;
-          return {selected, paintedWithVlanColor, widths, opacities, chipOn,
-                  lines: lines.length};
-        }""", [chip_color])
-        self.assertEqual(state['selected'], 'vlan:' + vid)
-        self.assertEqual(state['lines'], len(state['opacities']))
-        # The selected chip is highlighted...
-        self.assertEqual(state['chipOn'], 1)
-        # ...carried lines are painted with the VLAN color...
-        self.assertGreater(state['paintedWithVlanColor'], 0,
-                           'no line got the VLAN color when its chip was clicked')
-        # ...non-carrying lines are dimmed to 0.15...
-        self.assertTrue(any(o == 0.15 for o in state['opacities']),
-                        'non-carrying lines were not dimmed')
-        # ...and carried lines are at least 3px wide.
-        self.assertTrue(all(w >= 3 for w, o in zip(state['widths'], state['opacities'])
-                            if o == 1), 'highlighted line is thinner than 3px')
-
-        # Clicking the same chip again clears the selection.
-        chip.click()
-        page.wait_for_timeout(300)
-        cleared = page.evaluate("""(() => {
-          const opacities = [...document.querySelectorAll('#netlens-canvas svg line.nl-line')]
-            .map(l => +l.getAttribute('opacity'));
-          return {selected: window.NetLens.state.selectedVlan,
-                  allVisible: opacities.every(o => o === 1)};
-        })()""")
-        self.assertIsNone(cleared['selected'])
-        self.assertTrue(cleared['allVisible'], 'lines stayed dimmed after deselecting')
-
-    def test_chip_selection_persists_in_url_and_reload(self):
-        page = self.page
-        chips = page.query_selector_all('#netlens-vlan-chips .nl-chip')
-        chip = next((c for c in chips if c.get_attribute('data-vid')), None)
-        self.assertIsNotNone(chip)
-        chip.click()
-        page.wait_for_timeout(200)
-        self.assertIn('vlan=', page.evaluate('window.location.search'))
-        page.reload()
-        page.wait_for_selector('#netlens-canvas svg g.node', state='attached', timeout=20000)
-        page.click('#netlens-tab-drawing')
-        page.wait_for_selector('#netlens-canvas svg line.nl-line', state='attached', timeout=20000)
-        page.wait_for_timeout(300)
-        dimmed = page.evaluate("""[...document.querySelectorAll('#netlens-canvas svg line.nl-line')]
-            .filter(l => +l.getAttribute('opacity') === 0.15).length""")
-        self.assertGreaterEqual(dimmed, 1,
-                                'VLAN selection from the URL did not re-apply after reload')
+        }""")
+        self.assertTrue(inside, 'Fit does not show every node')
 
 
-class PopoverTooltipTest(BrowserUITestCase):
-    """Reported bug: details opened in a sidebar instead of a tooltip."""
+class FindingsTest(BrowserTestCase):
+    def test_finding_click_shows_the_object(self):
+        self.open()
+        self.page.click('#netlens-findings')
+        self.page.wait_for_timeout(150)
+        items = self.page.query_selector_all('#netlens-pop .nl-finding')
+        self.assertGreater(len(items), 0)
+        group = self.page.locator('#netlens-pop details.nl-finding-group',
+                                  has_text='Native VLAN 10 on core-1 Te1/3').first
+        if not group.evaluate('d => d.open'):
+            group.locator('summary').click()
+        target = group.locator('.nl-finding', has_text='Native VLAN 10 on core-1 Te1/3')
+        target.first.click()
+        self.page.wait_for_timeout(500)
+        title = self.page.evaluate("document.getElementById('netlens-pop-title').textContent")
+        self.assertTrue(title.startswith('Cable'), 'finding did not open the cable card: %r' % title)
 
-    def test_node_click_opens_popover_not_sidebar(self):
-        page = self.page
-        # No offcanvas sidebar may exist in the topology view at all.
-        self.assertEqual(page.evaluate(
-            "document.querySelectorAll('.offcanvas').length"), 0,
-            'a sidebar (offcanvas) is back in the topology view')
 
-        page.click('#netlens-canvas svg g.node')
-        page.wait_for_timeout(200)
-        state = page.evaluate("""(() => {
-          const pop = document.getElementById('netlens-pop');
-          const r = pop.getBoundingClientRect();
-          const cs = getComputedStyle(pop);
-          return {hidden: pop.hidden, width: r.width, position: cs.position};
-        })()""")
-        self.assertFalse(state['hidden'], 'popover did not open on node click')
-        self.assertEqual(state['width'], 320, 'popover must be the prototype 320px card')
-        self.assertEqual(state['position'], 'absolute', 'popover must float over the canvas')
+class FindDeviceTest(BrowserTestCase):
+    def test_find_expands_group_and_opens_the_card(self):
+        self.open()
+        self.assertNotIn('srv-3', [n['label'] for n in self.nodes()])  # inside a collapsed group
+        self.page.fill('#netlens-find', 'srv-3')
+        self.page.keyboard.press('Enter')
+        self.page.wait_for_timeout(500)
+        self.assertIn('srv-3', [n['label'] for n in self.nodes()])
+        self.assertEqual(self.page.evaluate("document.getElementById('netlens-pop-title').textContent"), 'srv-3')
+        self.assertTrue(self.page.is_visible('#netlens-collapse-groups'))
 
-        # Closing via the X button hides it again.
-        page.click('#netlens-pop-close')
-        page.wait_for_timeout(200)
-        self.assertTrue(page.evaluate("document.getElementById('netlens-pop').hidden"))
 
-        # Clicking a line opens the popover too. A line's bounding-box center
-        # can land on empty canvas (diagonal lines), so click a point that is
-        # guaranteed on the segment: the midpoint of its two endpoints.
-        line = page.query_selector('#netlens-canvas svg line.nl-line')
-        point = page.evaluate("""(() => {
-          const l = document.querySelector('#netlens-canvas svg line.nl-line');
-          const x1 = +l.getAttribute('x1'), y1 = +l.getAttribute('y1');
-          const x2 = +l.getAttribute('x2'), y2 = +l.getAttribute('y2');
-          const svg = l.ownerSVGElement;
-          const vb = svg.viewBox.baseVal;
-          const r = svg.getBoundingClientRect();
-          // SVG user units -> screen px (viewBox fit preserves aspect).
-          const scale = Math.min(r.width / vb.width, r.height / vb.height);
-          const ox = r.left + (r.width - vb.width * scale) / 2 - vb.x * scale;
-          const oy = r.top + (r.height - vb.height * scale) / 2 - vb.y * scale;
-          return {x: ox + (x1 + x2) / 2 * scale, y: oy + (y1 + y2) / 2 * scale};
-        })()""")
-        page.mouse.click(point['x'], point['y'])
-        page.wait_for_timeout(200)
-        self.assertFalse(page.evaluate("document.getElementById('netlens-pop').hidden"),
-                         'popover did not open on line click')
+class ExportTest(BrowserTestCase):
+    def test_svg_export_contains_the_whole_drawing(self):
+        self.open()
+        self.page.click('#netlens-zoom-in')  # export must not depend on zoom
+        self.page.wait_for_timeout(300)
+        self.page.click('#netlens-export-menu')
+        with self.page.expect_download() as info:
+            self.page.click('#netlens-export-svg')
+        path = info.value.path()
+        with open(path, encoding='utf-8') as fh:
+            svg = fh.read()
+        self.assertIn('<svg', svg)
+        self.assertEqual(svg.count('class="node nl-node'), len(self.nodes()))
+        self.assertNotIn('nl-line-hit', svg)
+
+
+class DarkThemeTest(BrowserTestCase):
+    def test_dark_theme_uses_dark_boxes(self):
+        self.page.goto(BASE_URL + '/login/')
+        self.page.evaluate("localStorage.setItem('netbox-color-mode', 'dark')")
+        self.open()
+        theme = self.page.evaluate("document.documentElement.getAttribute('data-bs-theme')")
+        if theme != 'dark':
+            self.skipTest('NetBox did not switch to the dark theme')
+        fill = self.page.evaluate("""() => getComputedStyle(
+            document.querySelector('#netlens-canvas g.nl-kind-0 rect')).fill""")
+        self.assertEqual(fill, 'rgb(46, 40, 112)')
+
+
+class ResponsiveTest(BrowserTestCase):
+    SIZES = [(390, 844), (768, 1024), (1280, 720), (1920, 1080)]
+
+    def test_every_screen_size(self):
+        for width, height in self.SIZES:
+            with self.subTest(size='%dx%d' % (width, height)):
+                self.page.set_viewport_size({'width': width, 'height': height})
+                self.open()
+                state = self.page.evaluate("""() => {
+                  const canvas = document.getElementById('netlens-canvas').getBoundingClientRect();
+                  const ids = ['netlens-findings', 'netlens-layout-menu', 'netlens-export-menu', 'netlens-fit'];
+                  const controls = ids.map(id => document.getElementById(id).getBoundingClientRect())
+                    .filter(r => r.width > 0);
+                  return {
+                    overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                    canvasH: canvas.height, canvasW: canvas.width,
+                    controlsInside: controls.every(r => r.right <= innerWidth + 1 && r.left >= -1),
+                    nodes: document.querySelectorAll('#netlens-canvas g.node').length,
+                  };
+                }""")
+                self.assertLessEqual(state['overflowX'], 1, 'page scrolls sideways')
+                self.assertGreaterEqual(state['canvasH'], 359)
+                self.assertTrue(state['controlsInside'], 'toolbar controls off screen')
+                self.assertGreater(state['nodes'], 0)
+                # a node card fits on screen
+                node = self.node_id('core-1')
+                x, y = self.node_center(node)
+                if 0 < x < width and 0 < y < height:
+                    self.page.mouse.click(x, y)
+                    self.page.wait_for_timeout(150)
+                    r = self.page.evaluate(
+                        "(() => { const r = document.getElementById('netlens-pop').getBoundingClientRect();"
+                        " return [r.left, r.right]; })()")
+                    self.assertGreaterEqual(r[0], 0)
+                    self.assertLessEqual(r[1], width)
