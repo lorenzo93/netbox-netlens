@@ -62,7 +62,7 @@ NODES_JS = """() => [...document.querySelectorAll('#netlens-canvas g.node')].map
 def _server_reachable():
     try:
         import urllib.request
-        urllib.request.urlopen(BASE_URL + '/login/', timeout=2)
+        urllib.request.urlopen(BASE_URL + '/login/', timeout=10)
         return True
     except Exception:
         return False
@@ -287,6 +287,48 @@ class DrawingTest(BrowserTestCase):
         group = self.page.evaluate("() => NetLens.currentData.groups[0]")
         path = self.page.query_selector('path.nl-line[data-id="groupline:%s"]' % group['id'])
         self.assertIsNotNone(path, 'the collapsed group node has no link to its switch')
+
+    def assert_no_box_overlaps(self):
+        nodes = self.nodes()
+        hits = []
+        for i, a in enumerate(nodes):
+            for b in nodes[i + 1:]:
+                if (a['x'] < b['x'] + b['w'] and b['x'] < a['x'] + a['w']
+                        and a['y'] < b['y'] + b['h'] and b['y'] < a['y'] + a['h']):
+                    hits.append((a['label'], b['label']))
+        self.assertEqual(hits, [], 'boxes overlap')
+
+    def test_expanded_group_does_not_cover_other_boxes(self):
+        # Reported: opening the 12-server group on milan-campus put the
+        # servers on top of the next switch's AP and camera.
+        self.require_site('milan-campus')
+        for size in ((1600, 1000), (390, 844)):
+            with self.subTest(size=size):
+                self.page.set_viewport_size({'width': size[0], 'height': size[1]})
+                self.open('site=milan-campus')
+                self.page.locator('#netlens-canvas g.node.nl-group').first.dispatch_event('click')
+                self.page.wait_for_timeout(600)
+                self.assertGreater(len([n for n in self.nodes() if 'milan-srv-' in n['label']]), 10)
+                self.assert_no_box_overlaps()
+                # and the revealed servers are on screen
+                visible = self.page.evaluate("""() => {
+                  const c = document.getElementById('netlens-canvas').getBoundingClientRect();
+                  return [...document.querySelectorAll('#netlens-canvas g.node')]
+                    .filter(g => g.textContent.includes('milan-srv-'))
+                    .some(g => { const r = g.getBoundingClientRect();
+                      return r.right > c.left && r.left < c.right && r.bottom > c.top && r.top < c.bottom; });
+                }""")
+                self.assertTrue(visible, 'expanded servers are off screen')
+
+    def test_ip_switch_shows_addresses(self):
+        self.require_site('milan-campus')
+        self.open('site=milan-campus')
+        self.page.click('#netlens-ips')
+        self.page.wait_for_timeout(400)
+        texts = self.page.evaluate(
+            "[...document.querySelectorAll('#netlens-canvas g.node')].map(g => g.textContent)")
+        self.assertTrue(any('10.99.0.' in t for t in texts), 'no management IP drawn')
+        self.assert_no_box_overlaps()
 
     def test_visible_pills_do_not_overlap(self):
         for site in ('rome-dc', 'milan-campus'):

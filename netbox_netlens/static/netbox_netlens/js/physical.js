@@ -82,7 +82,7 @@
     if (state.selectedVlan && node.ip_by_vlan && node.ip_by_vlan[state.selectedVlan]) {
       return node.ip_by_vlan[state.selectedVlan];
     }
-    return node.primary_ip || '';
+    return node.ip || node.primary_ip || '';
   }
 
   // Box size from the measured label (and IP line), never narrower than the
@@ -303,6 +303,7 @@
       var key = n.group || 'loose';
       (pending[key] = pending[key] || []).push(n);
     });
+    var placed = [];
     Object.keys(pending).forEach(function (key) {
       var members = pending[key];
       var anchor = R.positions[key];
@@ -311,14 +312,86 @@
         anchor = p ? [p[0], p[1] + 140] : null;
       }
       anchor = anchor || [0, 0];
-      var cols = Math.min(members.length, 6);
+      // A compact block (about twice as wide as tall), parked at the free
+      // spot nearest the group: revealed members must not land on top of
+      // the boxes already drawn (e.g. the next switch's end devices).
+      var cols = Math.max(1, Math.min(members.length, Math.ceil(Math.sqrt(members.length * 2))));
+      var rows = Math.ceil(members.length / cols);
       var cellW = d3.max(members, function (n) { return dims[n.id].w; }) + 16;
       var cellH = d3.max(members, function (n) { return dims[n.id].h; }) + 24;
+      var blockW = cols * cellW, blockH = rows * cellH;
+      var memberIds = {};
+      members.forEach(function (n) { memberIds[n.id] = true; });
+      var others = graph.nodes.filter(function (n) {
+        return !memberIds[n.id] && n.id !== key && R.positions[n.id] && dims[n.id];
+      }).map(function (n) {
+        var q = R.positions[n.id], d = dims[n.id];
+        return {x0: q[0] - d.w / 2, x1: q[0] + d.w / 2, y0: q[1] - d.h / 2, y1: q[1] + d.h / 2};
+      });
+      var top = anchor[1] - dims[members[0].id].h / 2;
+      function free(cx, y) {
+        var x0 = cx - blockW / 2 - 8, x1 = cx + blockW / 2 + 8, y0 = y - 8, y1 = y + blockH;
+        return !others.some(function (o) { return o.x0 < x1 && x0 < o.x1 && o.y0 < y1 && y0 < o.y1; });
+      }
+      var best = null;
+      for (var dy = 0; dy <= 12 && !best; dy++) {
+        for (var dx = 0; dx <= 24; dx++) {
+          var shifts = dx === 0 ? [0] : [-dx, dx];
+          for (var k = 0; k < shifts.length; k++) {
+            var cx = anchor[0] + shifts[k] * cellW / 2, y = top + dy * cellH;
+            if (free(cx, y)) {
+              var score = Math.abs(shifts[k]) * cellW / 2 + dy * cellH * 1.5;
+              if (!best || score < best.score) {
+                best = {cx: cx, y: y, score: score};
+              }
+            }
+          }
+        }
+      }
+      best = best || {cx: anchor[0], y: top};
       members.forEach(function (n, i) {
         var col = i % cols, row = Math.floor(i / cols);
-        R.positions[n.id] = [anchor[0] + (col - (cols - 1) / 2) * cellW, anchor[1] + row * cellH];
+        R.positions[n.id] = [best.cx + (col - (cols - 1) / 2) * cellW,
+                             best.y + row * cellH + dims[n.id].h / 2];
+        placed.push(n.id);
       });
     });
+    return placed;
+  }
+
+  // Pan (same zoom) so freshly revealed boxes are on screen.
+  function reveal(ids, dims) {
+    if (!ids.length || R.needFit) {
+      return;
+    }
+    var box = R.container.getBoundingClientRect();
+    var t = d3.zoomTransform(R.svg.node());
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    ids.forEach(function (id) {
+      var q = R.positions[id], d = dims[id];
+      x0 = Math.min(x0, q[0] - d.w / 2); x1 = Math.max(x1, q[0] + d.w / 2);
+      y0 = Math.min(y0, q[1] - d.h / 2); y1 = Math.max(y1, q[1] + d.h / 2);
+    });
+    var sx0 = t.applyX(x0), sx1 = t.applyX(x1), sy0 = t.applyY(y0), sy1 = t.applyY(y1);
+    var pad = 24, mx = 0, my = 0;
+    // Bigger than the screen (phones): show its top-left corner.
+    if (sx1 - sx0 > box.width - 2 * pad) {
+      mx = pad - sx0;
+    } else if (sx0 < pad) {
+      mx = pad - sx0;
+    } else if (sx1 > box.width - pad) {
+      mx = box.width - pad - sx1;
+    }
+    if (sy1 - sy0 > box.height - 2 * pad) {
+      my = pad - sy0;
+    } else if (sy0 < pad) {
+      my = pad - sy0;
+    } else if (sy1 > box.height - pad) {
+      my = box.height - pad - sy1;
+    }
+    if (mx || my) {
+      R.svg.transition().duration(300).call(R.zoom.transform, t.translate(mx / t.k, my / t.k));
+    }
   }
 
   // --- geometry --------------------------------------------------------------
@@ -479,7 +552,7 @@
       dims[n.id] = sizeNode(n, state);
       nodeById[n.id] = n;
     });
-    placeMissing(data, graph, dims);
+    var revealed = placeMissing(data, graph, dims);
     var offsets = assignOffsets(graph.lines);
     R.current = {graph: graph, dims: dims, nodeById: nodeById, offsets: offsets};
 
@@ -884,6 +957,8 @@
 
     if (R.needFit) {
       fit(false);
+    } else {
+      reveal(revealed, dims);
     }
   }
 
