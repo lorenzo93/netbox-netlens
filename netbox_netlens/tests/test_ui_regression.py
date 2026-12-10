@@ -414,6 +414,27 @@ class VlanChipTest(BrowserTestCase):
         self.assertGreaterEqual(dimmed, 1)
 
 
+class VlanHomeTest(BrowserTestCase):
+    def test_switch_with_untagged_port_takes_the_vlan_colour(self):
+        self.open()
+        self.page.locator('#netlens-vlan-chips .nl-chip', has_text='users').first.click()
+        self.page.wait_for_timeout(300)
+        homes = self.page.evaluate("""() => [...document.querySelectorAll('#netlens-canvas g.node.nl-vlan-home')]
+          .map(g => [g.querySelector('.nl-node-label').textContent,
+                     getComputedStyle(g.querySelector('rect')).stroke])""")
+        self.assertEqual(sorted(h[0] for h in homes), ['acc-2', 'core-1'])
+        color = self.page.evaluate(
+            "NetLens.currentData.vlans.find(v => v.vid === 10).color")
+        r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
+        for label, stroke in homes:
+            self.assertEqual(stroke, 'rgb(%d, %d, %d)' % (r, g, b), label)
+        # back to All VLANs: no VLAN colour on boxes
+        self.page.locator('#netlens-vlan-chips .nl-chip').first.click()
+        self.page.wait_for_timeout(300)
+        self.assertEqual(self.page.evaluate(
+            "document.querySelectorAll('#netlens-canvas g.node.nl-vlan-home').length"), 0)
+
+
 class PopoverTest(BrowserTestCase):
     def test_node_click_opens_floating_card(self):
         self.open()

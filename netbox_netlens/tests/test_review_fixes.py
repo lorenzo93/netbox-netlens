@@ -169,6 +169,16 @@ class ScopeTest(_GraphTestCase):
         self.assertEqual(srv['ip_count'], 3)
         self.assertTrue(srv['ip_by_vlan'].get('vlan:20', '').startswith('10.0.20.'), srv['ip_by_vlan'])
 
+    def test_untagged_vlans_per_device(self):
+        result = self.get_graph(site='rome-dc')
+        vid = {v['id']: v['vid'] for v in result['vlans']}
+        by_label = {n['label']: {vid.get(v) for v in n['untagged_vlans']} for n in result['nodes']
+                    if n['kind'] == 'device'}
+        self.assertEqual(by_label['acc-1'], {20})        # access ports to the servers
+        self.assertEqual(by_label['acc-2'], {10, 20})    # access 10 + native 20 on Te1/1
+        self.assertEqual(by_label['core-1'], {10})       # native 10 on Te1/3
+        self.assertEqual(by_label['fw-1'], set())
+
     def test_end_devices_can_be_hidden(self):
         # drop_end_devices() existed but was never called: the option did nothing.
         labels = self.labels(self.get_graph(site='rome-dc', show_end_devices='0'))

@@ -694,6 +694,26 @@
       .attr('stroke-dasharray', function (n) {
         return n.planned ? '4 3' : (n.kind === 'group' ? '6 3' : null);
       });
+    // A switch with an untagged port (access, or a trunk's native VLAN) in
+    // the highlighted VLAN takes the VLAN's colour: border plus a light tint.
+    var vlanHome = nodeSel.filter(function (n) {
+      return selectedVid !== null && vlanColor && hasVid(n.untagged_vlans);
+    }).classed('nl-vlan-home', true);
+    vlanHome.select('rect')
+      .style('stroke', vlanColor)
+      .style('stroke-width', 2.5);
+    vlanHome.append('rect')
+      .attr('class', 'nl-vlan-tint')
+      .attr('width', function (n) { return dims[n.id].w; })
+      .attr('height', function (n) { return dims[n.id].h; })
+      .attr('rx', 8)
+      .style('fill', vlanColor)
+      .style('fill-opacity', 0.14)
+      .style('stroke', 'none')
+      .style('pointer-events', 'none');
+    vlanHome.select('title').text(function (n) {
+      return n.label + ' — ' + (NL.CONFIG.strings.untagged_here || 'untagged ports in this VLAN');
+    });
     nodeSel.append('path')
       .attr('class', 'nl-node-icon')
       .attr('d', function (n) { return NL.iconPath(n.icon); })
