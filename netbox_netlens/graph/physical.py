@@ -68,7 +68,6 @@ def build_physical(data):
 
     # --- device nodes ----------------------------------------------------------
     device_ips = _device_ips(data)
-    untagged = _untagged_vlans_by_device(data)
     for dev in data.devices:
         tier = tier_for(dev)
         primary_ip = str(dev.primary_ip4.address) if dev.primary_ip4 else (
@@ -86,10 +85,6 @@ def build_physical(data):
             'frame': None,
             'group': None,
             'vlans': sorted(f'vlan:{pk}' for pk in node_vlan_pks.get(f'device:{dev.pk}', ())),
-            # VLANs with at least one untagged port here (access VLAN, or a
-            # trunk's native VLAN): the box takes the VLAN's colour when that
-            # VLAN is highlighted.
-            'untagged_vlans': sorted(f'vlan:{pk}' for pk in untagged.get(dev.pk, ())),
             'ip_by_vlan': device_ips.get(dev.pk, {}).get('by_vlan', {}),
             'ip_count': device_ips.get(dev.pk, {}).get('count', 0),
             'primary_ip': primary_ip,
@@ -207,19 +202,6 @@ def build_physical(data):
                        frames=frames, groups=groups, extra_cards=extra_cards,
                        line_messages=messages)
     return result
-
-
-def _untagged_vlans_by_device(data):
-    """device pk -> VLAN pks untagged on one of its ports (access, or native)."""
-    from netbox_netlens.graph.vlans import effective_interface
-    out = defaultdict(set)
-    for iface in data.interfaces:
-        if not getattr(iface, 'device_id', None):
-            continue
-        eff = effective_interface(iface)
-        if eff.mode in ('access', 'tagged', 'tagged-all') and eff.untagged_vlan_id:
-            out[iface.device_id].add(eff.untagged_vlan_id)
-    return out
 
 
 def _device_ips(data):
