@@ -662,12 +662,17 @@ class ResponsiveTest(BrowserTestCase):
                     .filter(r => r.width > 0);
                   return {
                     overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+                    overflowY: document.documentElement.scrollHeight - innerHeight,
                     canvasH: canvas.height, canvasW: canvas.width,
                     controlsInside: controls.every(r => r.right <= innerWidth + 1 && r.left >= -1),
                     nodes: document.querySelectorAll('#netlens-canvas g.node').length,
                   };
                 }""")
                 self.assertLessEqual(state['overflowX'], 1, 'page scrolls sideways')
+                # The canvas fills the window without a page scrollbar (unless
+                # the screen is too short for the 360px minimum).
+                if state['canvasH'] > 361:
+                    self.assertLessEqual(state['overflowY'], 1, 'page has a vertical scrollbar')
                 self.assertGreaterEqual(state['canvasH'], 359)
                 self.assertTrue(state['controlsInside'], 'toolbar controls off screen')
                 self.assertGreater(state['nodes'], 0)

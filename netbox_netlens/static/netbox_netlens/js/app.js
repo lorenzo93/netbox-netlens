@@ -496,6 +496,13 @@
     var reserve = (footer ? footer.offsetHeight : 0) + 28;
     var h = Math.max(360, window.innerHeight - top - reserve);
     canvas.style.height = h + 'px';
+    // Whatever sits below the canvas (legend, hint, page padding) differs
+    // with the screen width: measure the real overflow and give it back, so
+    // the page itself never needs a scrollbar.
+    var over = document.documentElement.scrollHeight - window.innerHeight;
+    if (over > 0) {
+      canvas.style.height = Math.max(360, h - over - 4) + 'px';
+    }
   }
   NL.sizeCanvas = sizeCanvas;
 
@@ -629,6 +636,13 @@
     }, true);
     wireControls();
     window.addEventListener('resize', NL.debounce(sizeCanvas, 100));
+    // The toolbar grows when the VLAN chips and buttons arrive (and wraps
+    // on narrow screens): the canvas below must shrink with it, or the page
+    // gets a scrollbar.
+    var toolbar = document.getElementById('netlens-toolbar');
+    if (toolbar && window.ResizeObserver) {
+      new ResizeObserver(function () { sizeCanvas(); }).observe(toolbar);
+    }
     // A link that already carries a scope opens straight on the drawing.
     NL.NL_TABS.show(hasScope(params) ? 'drawing' : 'filters');
     load();
