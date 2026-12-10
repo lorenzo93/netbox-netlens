@@ -239,26 +239,38 @@ def build_campus_network():
     return {'site': site}
 
 
+NAS_PORTS = [('milan-bldg1-acc-02', '172.16.10.5/24', 10),
+             ('milan-bldg2-acc-03', '172.16.20.5/24', 20)]
+
+
 def add_campus_dual_nic_host():
     """milan-nas-01: two NICs with an IP each (172.16.10.5, 172.16.20.5),
-    cabled to two access switches, and no VLAN anywhere: no mode on the
-    NICs or on the switch ports, no prefix holding the IPs, no primary IP.
-    Idempotent."""
+    cabled to Gi1/0/3 on two access switches. The switch ports are access
+    ports, untagged in VLAN 10 and VLAN 20; the NICs have no 802.1Q mode
+    (a plain host). No prefix holds the IPs, no primary IP.
+    Idempotent; also sets the access VLANs on a NAS loaded before them."""
+    from ipam.models import VLAN
     site = Site.objects.filter(slug='milan-campus').first()
-    if site is None or Device.objects.filter(name='milan-nas-01').exists():
+    if site is None:
         return
-    template = Device.objects.get(name='milan-srv-01')
-    role, _ = DeviceRole.objects.get_or_create(slug='storage', defaults={'name': 'Storage'})
-    nas = Device.objects.create(name='milan-nas-01', device_type=template.device_type, role=role,
-                                status=DeviceStatusChoices.STATUS_ACTIVE, site=site)
-    for n, (switch, address) in enumerate([('milan-bldg1-acc-02', '172.16.10.5/24'),
-                                           ('milan-bldg2-acc-03', '172.16.20.5/24')]):
-        nic = Interface.objects.create(device=nas, name=f'eth{n}', type='1000base-t')
-        port = Interface.objects.create(device=Device.objects.get(name=switch), name='Gi1/0/3',
-                                        type='1000base-t')
-        Cable.objects.create(a_terminations=[port], b_terminations=[nic],
-                             status=LinkStatusChoices.STATUS_CONNECTED)
-        IPAddress.objects.create(address=address, assigned_object=nic)
+    if not Device.objects.filter(name='milan-nas-01').exists():
+        template = Device.objects.get(name='milan-srv-01')
+        role, _ = DeviceRole.objects.get_or_create(slug='storage', defaults={'name': 'Storage'})
+        nas = Device.objects.create(name='milan-nas-01', device_type=template.device_type, role=role,
+                                    status=DeviceStatusChoices.STATUS_ACTIVE, site=site)
+        for n, (switch, address, _vid) in enumerate(NAS_PORTS):
+            nic = Interface.objects.create(device=nas, name=f'eth{n}', type='1000base-t')
+            port = Interface.objects.create(device=Device.objects.get(name=switch), name='Gi1/0/3',
+                                            type='1000base-t')
+            Cable.objects.create(a_terminations=[port], b_terminations=[nic],
+                                 status=LinkStatusChoices.STATUS_CONNECTED)
+            IPAddress.objects.create(address=address, assigned_object=nic)
+    for switch, _address, vid in NAS_PORTS:
+        port = Interface.objects.get(device__name=switch, name='Gi1/0/3')
+        if port.mode != 'access':
+            port.mode = 'access'
+            port.untagged_vlan = VLAN.objects.get(site=site, vid=vid)
+            port.save()
 
 
 def add_campus_addresses():

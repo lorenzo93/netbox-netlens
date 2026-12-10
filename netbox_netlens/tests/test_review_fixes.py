@@ -100,30 +100,34 @@ class CacheInvalidationTest(_GraphTestCase):
 
 
 class DualNicHostTest(_GraphTestCase):
-    """A device with an IP on each of two NICs and no VLAN configured."""
+    """milan-nas-01: an IP on each of two NICs, cabled to access ports
+    untagged in VLAN 10 and VLAN 20; the NICs themselves have no VLAN mode."""
 
     def setUp(self):
         super().setUp()
         build_campus_network()
 
-    def test_both_links_and_both_ips(self):
+    def test_each_link_carries_its_access_vlan(self):
+        result = self.get_graph(site='milan-campus')
+        vid = {v['id']: v['vid'] for v in result['vlans']}
+        (to_acc02,) = self.lines_between(result, 'milan-nas-01', 'milan-bldg1-acc-02')
+        (to_acc03,) = self.lines_between(result, 'milan-nas-01', 'milan-bldg2-acc-03')
+        self.assertEqual([vid[v] for v in to_acc02['vlans']], [10])
+        self.assertEqual([vid[v] for v in to_acc03['vlans']], [20])
+        self.assertNotIn('vlan_mismatch', to_acc02['warnings'] + to_acc03['warnings'])
+
+    def test_ips(self):
         result = self.get_graph(site='milan-campus')
         nas = next(n for n in result['nodes'] if n['label'] == 'milan-nas-01')
         self.assertEqual(nas['primary_ip'], '')
         self.assertEqual(nas['ip'], '172.16.10.5/24')   # eth0 before eth1
         self.assertEqual(nas['ip_count'], 2)
-        self.assertEqual(nas['ip_by_vlan'], {})          # nothing ties them to a VLAN
-        self.assertEqual(nas['vlans'], [])
-        self.assertEqual(len(self.lines_between(result, 'milan-nas-01', 'milan-bldg1-acc-02')), 1)
-        self.assertEqual(len(self.lines_between(result, 'milan-nas-01', 'milan-bldg2-acc-03')), 1)
+        # each IP belongs to the access VLAN of the switch port it is cabled to
+        self.assertEqual(nas['ip_by_vlan'], {'vlan:10': '172.16.10.5/24', 'vlan:20': '172.16.20.5/24'})
         card = result['cards'][nas['card']]
         ip_rows = next(sec['rows'] for sec in card['sections'] if sec['title'] == 'IP addresses')
         self.assertEqual([(r[0], r[1]['text']) for r in ip_rows],
                          [('eth0', '172.16.10.5/24'), ('eth1', '172.16.20.5/24')])
-        nas_lines = [l for l in result['lines'] if nas['id'] in (l['source'], l['target'])]
-        for line in nas_lines:
-            self.assertEqual(line['vlans'], [])
-            self.assertNotIn('vlan_mismatch', line['warnings'])
 
 
 class ScopeTest(_GraphTestCase):
