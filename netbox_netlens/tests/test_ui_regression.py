@@ -17,7 +17,8 @@ Each test pins a reported or reviewed UI bug so it cannot silently come back:
 They run against the dev server (NETLENS_BASE_URL, default
 http://127.0.0.1:8000) and its database, which must contain the sample
 networks (`manage.py netlens_load_sample --campus`). They are skipped when
-the server is not reachable.
+the server is not reachable, unless NETLENS_UI_REQUIRED=1 (CI): then a
+missing server, browser or sample site is a failure, not a skip.
 """
 import json
 import os
@@ -28,6 +29,13 @@ from django.test import SimpleTestCase
 BASE_URL = os.environ.get('NETLENS_BASE_URL', 'http://127.0.0.1:8000')
 USERNAME = os.environ.get('NETLENS_USER', 'probe12')
 PASSWORD = os.environ.get('NETLENS_PASSWORD', 'admin')
+UI_REQUIRED = os.environ.get('NETLENS_UI_REQUIRED') == '1'
+
+
+def _unavailable(reason):
+    if UI_REQUIRED:
+        raise AssertionError(reason + ' (NETLENS_UI_REQUIRED=1)')
+    raise unittest.SkipTest(reason)
 
 try:
     from playwright.sync_api import sync_playwright
@@ -76,30 +84,44 @@ class BrowserTestCase(SimpleTestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        if sync_playwright is None:
-            raise unittest.SkipTest('playwright is not installed')
-        if not _server_reachable():
-            raise unittest.SkipTest('dev server not reachable at %s' % BASE_URL)
-        cls.pw = sync_playwright().start()
-        cls.browser = cls.pw.chromium.launch()
-        ctx = cls.browser.new_context()
-        ctx.add_init_script(HIDE_DEBUG_TOOLBAR)
-        page = ctx.new_page()
-        page.goto(BASE_URL + '/login/')
-        page.fill('input[name="username"]', USERNAME)
-        page.fill('input[name="password"]', PASSWORD)
-        page.click('button[type="submit"]')
-        page.wait_for_load_state('networkidle')
-        cls.storage = ctx.storage_state()
-        ctx.close()
+        cls.pw = cls.browser = None
+        try:
+            if sync_playwright is None:
+                _unavailable('playwright is not installed')
+            if not _server_reachable():
+                _unavailable('dev server not reachable at %s' % BASE_URL)
+            cls.pw = sync_playwright().start()
+            cls.browser = cls.pw.chromium.launch()
+            ctx = cls.browser.new_context()
+            ctx.add_init_script(HIDE_DEBUG_TOOLBAR)
+            page = ctx.new_page()
+            page.goto(BASE_URL + '/login/')
+            page.fill('input[name="username"]', USERNAME)
+            page.fill('input[name="password"]', PASSWORD)
+            page.click('button[type="submit"]')
+            page.wait_for_load_state('networkidle')
+            cls.storage = ctx.storage_state()
+            ctx.close()
+        except BaseException:
+            # A Playwright left running would make every later class fail
+            # with "Sync API inside the asyncio loop", hiding the real error.
+            cls._stop_browser()
+            super().tearDownClass()
+            raise
+
+    @classmethod
+    def _stop_browser(cls):
+        for obj, method in ((cls.browser, 'close'), (cls.pw, 'stop')):
+            if obj is not None:
+                try:
+                    getattr(obj, method)()
+                except Exception:
+                    pass
+        cls.pw = cls.browser = None
 
     @classmethod
     def tearDownClass(cls):
-        try:
-            cls.browser.close()
-            cls.pw.stop()
-        except Exception:
-            pass
+        cls._stop_browser()
         super().tearDownClass()
 
     def setUp(self):
@@ -123,7 +145,7 @@ class BrowserTestCase(SimpleTestCase):
     def require_site(self, slug):
         resp = self.page.request.get(BASE_URL + '/api/plugins/netlens/graph/?count_only=1&site=' + slug)
         if resp.status != 200 or not resp.json().get('device_count'):
-            self.skipTest('site %s not loaded (manage.py netlens_load_sample --campus)' % slug)
+            _unavailable('site %s not loaded (manage.py netlens_load_sample --campus)' % slug)
 
     def nodes(self):
         return self.page.evaluate(NODES_JS)
@@ -445,7 +467,10 @@ class TaggedUntaggedTest(BrowserTestCase):
         state = self.page.evaluate("""() => {
           const d = NetLens.currentData, lab = {};
           d.nodes.forEach(n => lab[n.id] = n.label);
-          const name = id => { const l = d.lines.find(x => x.id === id); return l ? lab[l.source] + '-' + lab[l.target] : id; };
+          const name = id => {
+            const l = d.lines.find(x => x.id === id);
+            return l ? lab[l.source] + '-' + lab[l.target] : id;
+          };
           return {hollow: [...document.querySelectorAll('path.nl-line-core')].map(p => name(p.dataset.id)).sort(),
                   legend: getComputedStyle(document.querySelector('.nl-legend .nl-legend-vlan')).display};
         }""")
@@ -471,7 +496,8 @@ class PopoverTest(BrowserTestCase):
           const wrap = document.querySelector('.nl-wrap').getBoundingClientRect();
           const r = pop.getBoundingClientRect();
           return {hidden: pop.hidden, width: r.width, position: getComputedStyle(pop).position,
-                  inside: r.left >= wrap.left && r.right <= wrap.right && r.top >= wrap.top && r.bottom <= wrap.bottom + 1,
+                  inside: r.left >= wrap.left && r.right <= wrap.right &&
+                          r.top >= wrap.top && r.bottom <= wrap.bottom + 1,
                   title: document.getElementById('netlens-pop-title').textContent,
                   status: document.getElementById('netlens-pop-status').textContent,
                   text: pop.textContent,
