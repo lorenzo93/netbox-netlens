@@ -1,0 +1,164 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  # release.yml runs the same checks before publishing a tag.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NETBOX_VERSION: v4.7.7
+  PYTHON_VERSION: '3.12'
+
+jobs:
+  lint:
+    name: Lint (ruff, JS syntax)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: python -m pip install ruff
+      - run: ruff check netbox_netlens dev
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: JS syntax
+        run: for f in netbox_netlens/static/netbox_netlens/js/*.js; do node --check "$f"; done
+
+  unit:
+    name: Unit tests (NetBox ${{ matrix.netbox }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # Oldest supported (PluginConfig.min_version) and the latest 4.7 release.
+        netbox: [v4.7.0, v4.7.7]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: netbox
+          POSTGRES_PASSWORD: netbox
+          POSTGRES_DB: netbox
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      NETBOX_VERSION: ${{ matrix.netbox }}
+      NETBOX_DIR: ${{ github.workspace }}/.ci/netbox
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install NetBox and the plugin
+        run: dev/ci/setup-netbox.sh
+      - name: Run the plugin's tests
+        working-directory: .ci/netbox/netbox
+        # The browser tests skip here (no server); the "browser" job runs them.
+        run: python manage.py test netbox_netlens --noinput
+
+  browser:
+    name: Browser tests (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: netbox
+          POSTGRES_PASSWORD: netbox
+          POSTGRES_DB: netbox
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      NETBOX_DIR: ${{ github.workspace }}/.ci/netbox
+      NETLENS_BASE_URL: http://127.0.0.1:8000
+      NETLENS_USER: ci
+      NETLENS_PASSWORD: ci-password
+      NETLENS_UI_REQUIRED: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install NetBox and the plugin
+        run: dev/ci/setup-netbox.sh
+      - name: Install Playwright and Chromium
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Load the sample networks and a user
+        working-directory: .ci/netbox/netbox
+        env:
+          DJANGO_SUPERUSER_PASSWORD: ci-password
+        run: |
+          python manage.py netlens_load_sample --campus
+          python manage.py createsuperuser --noinput --username ci --email ci@example.invalid
+      - name: Start NetBox
+        working-directory: .ci/netbox/netbox
+        run: |
+          NETBOX_DEBUG=1 nohup python manage.py runserver 127.0.0.1:8000 --noreload > "$RUNNER_TEMP/runserver.log" 2>&1 &
+          for i in $(seq 60); do curl -fs -o /dev/null http://127.0.0.1:8000/login/ && exit 0; sleep 2; done
+          cat "$RUNNER_TEMP/runserver.log"; exit 1
+      - name: Run the browser tests
+        working-directory: .ci/netbox/netbox
+        run: python manage.py test netbox_netlens.tests.test_ui_regression --noinput
+      - name: Server log
+        if: failure()
+        run: tail -n 200 "$RUNNER_TEMP/runserver.log"
+
+  build:
+    name: Build package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: python -m pip install build twine
+      - run: python -m build
+      - run: python -m twine check --strict dist/*
+      - name: Package contains the static files and templates
+        run: |
+          python - <<'PY'
+          import glob, zipfile
+          names = zipfile.ZipFile(glob.glob('dist/*.whl')[0]).namelist()
+          for need in ('netbox_netlens/static/netbox_netlens/js/physical.js',
+                       'netbox_netlens/static/netbox_netlens/vendor/d3.min.js',
+                       'netbox_netlens/templates/netbox_netlens/topology.html'):
+              assert need in names, need + ' missing from the wheel'
+          assert not any(n.startswith('netbox_netlens/tests/') and n.endswith('.real.json') for n in names)
+          print(len(names), 'files in the wheel')
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/

@@ -29,3 +29,4 @@ dev/local/
 
 # Session resume notes (local only)
 PROGRESS.md
+.ci/

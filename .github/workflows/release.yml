@@ -1,0 +1,83 @@
+name: Release
+
+# Push a tag vX.Y.Z (matching netbox_netlens.__version__) to release:
+#   git tag -a v0.2.0 -m "NetLens 0.2.0" && git push origin v0.2.0
+# The full CI runs first; then the wheel and sdist are attached to a GitHub
+# Release with generated notes. Tags with a suffix (v0.2.0-rc1) become
+# pre-releases. Publishing to PyPI is opt-in, see the "pypi" job.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Tag matches the package version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg=$(sed -n "s/^__version__ = '\(.*\)'$/\1/p" netbox_netlens/__init__.py)
+          echo "tag $tag, package $pkg"
+          if [ "$tag" != "$pkg" ]; then
+            echo "::error::Tag v$tag does not match __version__ $pkg in netbox_netlens/__init__.py"
+            exit 1
+          fi
+
+  ci:
+    name: CI
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  github-release:
+    name: GitHub Release
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python -m pip install build twine
+      - run: python -m build
+      - run: python -m twine check --strict dist/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-dist
+          path: dist/
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          case "$GITHUB_REF_NAME" in *-*) flags="--prerelease";; esac
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "NetLens ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag $flags
+
+  pypi:
+    # Off until set up: on pypi.org add a trusted publisher for this repo
+    # (workflow release.yml, environment "pypi"), create the "pypi"
+    # environment in the repo settings, then set the repository variable
+    # PUBLISH_TO_PYPI=true. No token is stored anywhere.
+    name: Publish to PyPI
+    needs: github-release
+    if: vars.PUBLISH_TO_PYPI == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/netbox-netlens
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

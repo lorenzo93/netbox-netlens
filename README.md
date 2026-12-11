@@ -141,6 +141,43 @@ parameters are NetBox device filters.
 `GET/PUT /api/plugins/netlens/preferences/` manage saved layouts and the
 user's default options.
 
+## Development
+
+CI (`.github/workflows/ci.yml`) runs on every push to `main` and on pull
+requests:
+
+- **Lint:** `ruff check netbox_netlens dev` and a syntax check of the JS files.
+- **Unit tests:** `manage.py test netbox_netlens` on NetBox 4.7.0 (the oldest
+  supported) and the latest 4.7 release, with PostgreSQL and Redis.
+- **Browser tests:** a NetBox with the sample networks
+  (`manage.py netlens_load_sample --campus`) and Playwright/Chromium. In CI
+  they must run (`NETLENS_UI_REQUIRED=1`); locally they skip when no server
+  is reachable.
+- **Build:** the wheel and sdist, checked with `twine check`.
+
+`dev/ci/setup-netbox.sh` installs NetBox with the plugin in the same way on
+your machine (see its header for the environment variables).
+
+## Releasing
+
+The version lives only in `netbox_netlens/__init__.py` (`__version__`).
+Bump it, commit, then push a matching tag:
+
+```bash
+git tag -a v0.2.0 -m "NetLens 0.2.0"
+git push origin v0.2.0
+```
+
+`.github/workflows/release.yml` checks that the tag matches `__version__`,
+runs the full CI, and creates a GitHub Release with the wheel, the sdist and
+generated release notes. A tag with a suffix (`v0.2.0-rc1`) makes a
+pre-release.
+
+Publishing to PyPI is ready but off. To turn it on: add a trusted publisher
+on pypi.org for this repository (workflow `release.yml`, environment `pypi`),
+create the `pypi` environment in the repository settings, and set the
+repository variable `PUBLISH_TO_PYPI` to `true`. No API token is needed.
+
 ## License
 
 Apache-2.0. See LICENSE.
