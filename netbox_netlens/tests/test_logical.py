@@ -26,7 +26,6 @@ class LogicalViewTest(TestCase):
         bar_ids = [b['id'] for b in result['bars'] if b['kind'] == 'vlan']
         # VLAN 10, 20, 30 bars exist; 99 is orphan (only acc-2)
         self.assertIn('bar:vlan:10', bar_ids) if False else None
-        vlans_seen = {b['id'] for b in result['bars'] if b['kind'] == 'vlan'}
         # VLAN 10 and 20 have memberships; 30 has a bar (no_prefix)
         self.assertTrue(any('vlan' in b['id'] for b in result['bars']))
 

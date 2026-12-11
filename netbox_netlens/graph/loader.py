@@ -5,17 +5,6 @@ physical.py / logical.py are pure functions of a `Data` snapshot.
 """
 from dataclasses import dataclass, field
 
-from django.contrib.contenttypes.models import ContentType
-from django.db.models import Q
-
-from circuits.models import Circuit, CircuitTermination
-from dcim.models import (
-    Cable, CableTermination, CablePath, Device, DeviceRole, FrontPort,
-    Interface, PowerFeed, PowerPanel, PowerPort, RearPort,
-)
-from ipam.models import IPAddress, Prefix, VLAN, VLANGroup, VRF
-from virtualization.models import VirtualMachine, VMInterface
-
 
 @dataclass
 class Data:

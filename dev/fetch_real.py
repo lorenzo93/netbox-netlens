@@ -54,7 +54,6 @@ def main():
     outdir = os.path.join(REPO, 'data')
     os.makedirs(outdir, exist_ok=True)
     for endpoint in ENDPOINTS:
-        page = 1
         results = []
         url_path = endpoint
         total = None

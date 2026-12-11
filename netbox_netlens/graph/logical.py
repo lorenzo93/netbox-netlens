@@ -39,8 +39,6 @@ def build_logical(data):
     """Return the §7 response dict for the logical view."""
     from netbox_netlens.graph.assembly import finalize as _finalize
 
-    options = data.options
-
     # --- node VLAN membership: node_id -> set of VLAN pks ----------------------
     # §8.2 step 1: untagged + tagged; ALL ignored.
     node_vlans = defaultdict(set)

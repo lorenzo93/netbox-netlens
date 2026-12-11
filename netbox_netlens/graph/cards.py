@@ -270,7 +270,11 @@ def cable_card(cable, warnings=None):
         'fields': [
             {'label': _('Status'), 'value': cable.get_status_display()},
         ],
-        'sections': [{'title': _('Terminations'), 'columns': [_('End'), _('Object')], 'rows': [[t['end'], {'text': t['text'], 'url': t['url']}] for t in ends]}],
+        'sections': [{
+            'title': _('Terminations'),
+            'columns': [_('End'), _('Object')],
+            'rows': [[t['end'], {'text': t['text'], 'url': t['url']}] for t in ends],
+        }],
         'warnings': list(warnings or []),
     }
 

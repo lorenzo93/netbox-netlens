@@ -1,9 +1,8 @@
 from django.test import TestCase
-from django.contrib.auth import get_user_model
 
 from dcim.models import Device, DeviceRole, DeviceType, Interface, Manufacturer, Site
 
-from netbox_netlens.graph.speed import parse_speed, width_for, lag_width, BUILTIN_WIDTHS
+from netbox_netlens.graph.speed import parse_speed, width_for, lag_width
 
 
 class ParseSpeedTest(TestCase):

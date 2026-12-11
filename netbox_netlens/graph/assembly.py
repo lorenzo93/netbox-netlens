@@ -96,7 +96,7 @@ def _cable_check_message(check_id, line):
 
 
 def _findings(data, nodes, lines, enabled, line_messages=None):
-    from netbox_netlens.graph.checks import orphan_vlans, vlans_without_prefix
+    from netbox_netlens.graph.checks import orphan_vlans
 
     findings = []
     if enabled is None or 'unconnected_device' in enabled:
@@ -168,7 +168,8 @@ def _findings(data, nodes, lines, enabled, line_messages=None):
                 continue
             findings.append({
                 'check': 'orphan_vlan',
-                'message': _('VLAN %(vid)d (%(name)s) is carried by only one node.') % {'vid': vlan.vid, 'name': vlan.name},
+                'message': _('VLAN %(vid)d (%(name)s) is carried by only one node.') % {
+                    'vid': vlan.vid, 'name': vlan.name},
                 'objects': [f'vlan:{vid}'],
             })
     # --- cable checks (§8.3 first five): aggregate from line warnings -----------

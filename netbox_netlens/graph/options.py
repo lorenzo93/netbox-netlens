@@ -3,7 +3,7 @@
 The option keys are the ones in `netbox_netlens.graph.OPTION_PARAMS`. The user's
 saved defaults live in their `UserConfig` under `plugins.netlens.options` (a dict).
 """
-from netbox_netlens.graph import BUILTIN_ICONS, BUILTIN_TIERS, TIER_COLORS, TIER_NAMES
+from netbox_netlens.graph import BUILTIN_ICONS, BUILTIN_TIERS
 from netbox_netlens.settings import get_setting
 
 # Per §4.1 of the implementation guide: everything is on by default except

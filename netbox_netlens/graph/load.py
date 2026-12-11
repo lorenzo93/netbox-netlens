@@ -6,7 +6,6 @@ or derived from an already-restricted device set.
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
 
-from dcim.choices import LinkStatusChoices
 from dcim.models import Cable, CableTermination, Device, Interface
 from ipam.models import IPAddress, Prefix, VLAN
 from virtualization.models import VirtualMachine, VMInterface

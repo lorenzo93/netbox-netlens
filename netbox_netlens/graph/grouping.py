@@ -38,7 +38,6 @@ def group_end_devices(nodes, lines, threshold=None):
         if len(members) <= threshold:
             continue
         members.sort(key=lambda n: n['id'])
-        switch_node = next((n for n in nodes if n['id'] == switch_id), None)
         role_names = set()
         for m in members:
             role = m.get('role_name') or ''

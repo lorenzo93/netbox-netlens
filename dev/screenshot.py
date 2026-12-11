@@ -7,7 +7,6 @@ Logs in at /login/, opens the URL, waits for `#netlens-canvas svg g.node`,
 saves a full-page screenshot, prints browser console errors and exits 1 if
 there are any.
 """
-import os
 import sys
 
 from playwright.sync_api import sync_playwright

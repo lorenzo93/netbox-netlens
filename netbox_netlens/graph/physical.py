@@ -1,13 +1,12 @@
 """Physical view builder (IMPLEMENTATION.md §8.1). Pure function of a Data snapshot."""
 from collections import defaultdict
 
-from django.utils.translation import gettext as _
 
 from netbox_netlens.graph import TIER_COLORS
 from netbox_netlens.graph.checks import cable_check_messages, cable_checks
 from netbox_netlens.graph.colors import vlan_color
 from netbox_netlens.graph.grouping import group_end_devices
-from netbox_netlens.graph.options import icon_for, is_switch, tier_for
+from netbox_netlens.graph.options import icon_for, tier_for
 from netbox_netlens.graph.speed import lag_width, parse_speed, width_for
 from netbox_netlens.graph.vlans import carried, untagged_carried
 
@@ -422,7 +421,6 @@ def _frames(data, nodes):
 
 def _chip_list(data, node_vlan_pks):
     """One chip entry per VLAN a node actually carries (prototype chip order)."""
-    from netbox_netlens.graph.colors import vlan_color
 
     carried_pks = set()
     for pks in node_vlan_pks.values():

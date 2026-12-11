@@ -3,7 +3,6 @@ import hashlib
 from urllib.parse import urlencode
 
 from django.core.cache import cache
-from django.utils.translation import gettext as _
 
 from netbox_netlens.graph.load import load
 from netbox_netlens.graph.options import resolve

@@ -58,11 +58,14 @@ def build_sample_network():
         vlans[vid] = VLAN.objects.create(vid=vid, name=name, site=site)
 
     prefixes = {}
-    prefixes[10] = Prefix.objects.create(prefix='10.0.10.0/24', vlan=vlans[10], vrf=vrf, status=PrefixStatusChoices.STATUS_ACTIVE)
-    prefixes[20] = Prefix.objects.create(prefix='10.0.20.0/24', vlan=vlans[20], vrf=vrf, status=PrefixStatusChoices.STATUS_ACTIVE)
+    prefixes[10] = Prefix.objects.create(prefix='10.0.10.0/24', vlan=vlans[10], vrf=vrf,
+                                          status=PrefixStatusChoices.STATUS_ACTIVE)
+    prefixes[20] = Prefix.objects.create(prefix='10.0.20.0/24', vlan=vlans[20], vrf=vrf,
+                                          status=PrefixStatusChoices.STATUS_ACTIVE)
     Prefix.objects.create(prefix='192.168.255.0/24', vrf=vrf, status=PrefixStatusChoices.STATUS_ACTIVE)  # OOB, no VLAN
 
-    def mkif(name, device, mode=None, untagged=None, tagged=None, speed=None, mtu=None, enabled=True, description='', lag=None):
+    def mkif(name, device, mode=None, untagged=None, tagged=None, speed=None, mtu=None, enabled=True,
+             description='', lag=None):
         iface = Interface.objects.create(
             name=name, device=device, mode=mode, untagged_vlan=untagged,
             speed=speed, mtu=mtu, enabled=enabled, description=description, lag=lag,
@@ -97,7 +100,8 @@ def build_sample_network():
         sw_if = mkif(f'Gi1/0/{n}', acc_1, mode='access', untagged=vlans[20])
         host_if = mkif('eth0', srv[n - 1])
         IPAddress.objects.create(address=f'10.0.20.{10 + n}/24', assigned_object=host_if, vrf=vrf)
-        Cable.objects.create(a_terminations=[sw_if], b_terminations=[host_if], status=LinkStatusChoices.STATUS_CONNECTED)
+        Cable.objects.create(a_terminations=[sw_if], b_terminations=[host_if],
+                             status=LinkStatusChoices.STATUS_CONNECTED)
 
     # acc-2 Gi1/0/5: access VLAN 10, no cable, IP 10.0.20.5/24 -> ip_outside_prefix
     acc2_if = mkif('Gi1/0/5', acc_2, mode='access', untagged=vlans[10])
@@ -134,7 +138,8 @@ def build_sample_network():
     # acc-1 Gi1/0/48 enabled=False cabled to fw-1 eth1 -> disabled_interface
     acc1_gi48 = mkif('Gi1/0/48', acc_1, enabled=False)
     fw_eth1 = mkif('eth1', fw_1)
-    Cable.objects.create(a_terminations=[acc1_gi48], b_terminations=[fw_eth1], status=LinkStatusChoices.STATUS_CONNECTED)
+    Cable.objects.create(a_terminations=[acc1_gi48], b_terminations=[fw_eth1],
+                         status=LinkStatusChoices.STATUS_CONNECTED)
 
     # planned cable acc-3 <-> core-1 Te1/4
     acc3_if = mkif('Te1/4', acc_3)

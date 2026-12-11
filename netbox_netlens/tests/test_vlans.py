@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model
 from dcim.models import Device, DeviceRole, DeviceType, Interface, Manufacturer, Site
 from ipam.models import VLAN
 
-from netbox_netlens.graph.vlans import allowed, carried, effective_interface
+from netbox_netlens.graph.vlans import allowed, carried
 
 
 class AllowedTest(TestCase):
