@@ -466,8 +466,7 @@
       renderToolbar(data);
       // Box widths come from measured label text: measure with the real web
       // font, not a fallback that is still loading.
-      var fontsReady = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
-      return fontsReady.then(function () {
+      return drawingFontsReady().then(function () {
         if (seq !== loadSeq) {
           return;
         }
@@ -483,6 +482,29 @@
         showMessage(NL.CONFIG.strings.error + ' ' + err.message, 'error');
       }
     });
+  }
+
+  // document.fonts.ready alone is not enough: a web font face (e.g. Inter
+  // 500/600) is only fetched once something uses it, so the first drawing
+  // would be measured with the fallback font and its labels would overflow
+  // the boxes. Ask for every face the drawing uses before measuring.
+  var fontsPromise = null;
+  function drawingFontsReady() {
+    if (!document.fonts || !document.fonts.load) {
+      return Promise.resolve();
+    }
+    if (!fontsPromise) {
+      var body = getComputedStyle(document.getElementById('netlens-canvas') || document.body).fontFamily ||
+        'sans-serif';
+      var mono = getComputedStyle(document.documentElement).getPropertyValue('--bs-font-monospace').trim() ||
+        'monospace';
+      var faces = ['400 13px ', '500 13px ', '600 14px '].map(function (f) { return f + body; });
+      faces.push('400 11px ' + mono);
+      fontsPromise = Promise.all(faces.map(function (f) {
+        return document.fonts.load(f).catch(function () { return []; });
+      })).then(function () { return document.fonts.ready; });
+    }
+    return fontsPromise;
   }
 
   // Make the canvas fill the rest of the viewport (never smaller than 360px).

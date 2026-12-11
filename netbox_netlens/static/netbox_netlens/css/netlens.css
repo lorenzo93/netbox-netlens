@@ -275,6 +275,13 @@
   cursor: grabbing;
 }
 
+/* Box widths are measured off-screen at 100%; with hinting (the default)
+   Chrome renders zoomed-out text up to ~7% wider, past the box border.
+   Unhinted text scales linearly, so measured == rendered at every zoom. */
+#netlens-canvas svg text, svg.nl-measure text {
+  text-rendering: geometricPrecision;
+}
+
 .nl-node-label {
   fill: var(--nl-text);
 }

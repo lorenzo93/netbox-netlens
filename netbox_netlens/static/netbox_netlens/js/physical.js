@@ -33,9 +33,10 @@
   // (canvas measureText disagrees with SVG text by ~10% under NetBox's font
   // settings) and keeps working while the drawing tab is hidden.
   var measureEl = null, measureCache = {};
-  function textWidth(text, size, weight) {
+  // cls: the CSS class the text is drawn with, so its font family is used.
+  function textWidth(text, size, weight, cls) {
     text = String(text || '');
-    var key = size + '|' + (weight || 400) + '|' + text;
+    var key = size + '|' + (weight || 400) + '|' + (cls || '') + '|' + text;
     if (measureCache[key] !== undefined) {
       return measureCache[key];
     }
@@ -49,6 +50,7 @@
       svg.appendChild(measureEl);
       document.body.appendChild(svg);
     }
+    measureEl.setAttribute('class', cls || '');
     measureEl.style.fontSize = size + 'px';
     measureEl.style.fontWeight = weight || 400;
     measureEl.textContent = text;
@@ -95,7 +97,7 @@
     var t = tierOf(node);
     var label = fitText(node.label, t.font, t.weight, MAX_TEXT);
     var ip = ipOf(node, state);
-    var textW = Math.max(textWidth(label, t.font, t.weight), ip ? textWidth(ip, 11, 400) : 0);
+    var textW = Math.max(textWidth(label, t.font, t.weight), ip ? textWidth(ip, 11, 400, 'nl-node-sublabel') : 0);
     var extra = node.kind === 'group' ? 18 : 0;
     return {
       w: Math.ceil(Math.max(t.minW, PAD_X + t.icon + ICON_GAP + textW + PAD_X + extra)),
@@ -395,6 +397,9 @@
       my = box.height - pad - sy1;
     }
     if (mx || my) {
+      // Expanding a group can resize the toolbar and so the canvas: the
+      // resize must not re-fit the whole drawing over this pan.
+      R.userZoomed = true;
       R.svg.transition().duration(300).call(R.zoom.transform, t.translate(mx / t.k, my / t.k));
     }
   }
@@ -557,7 +562,14 @@
       dims[n.id] = sizeNode(n, state);
       nodeById[n.id] = n;
     });
-    var revealed = placeMissing(data, graph, dims);
+    placeMissing(data, graph, dims);
+    // Boxes that just appeared (an expanded group), whether freshly placed
+    // or put back where they were saved/dragged: bring them on screen.
+    var prevVisible = R.visible;
+    R.visible = new Set(graph.nodes.map(function (n) { return n.id; }));
+    var revealed = prevVisible ? graph.nodes.filter(function (n) {
+      return !prevVisible.has(n.id);
+    }).map(function (n) { return n.id; }) : [];
     var offsets = assignOffsets(graph.lines);
     R.current = {graph: graph, dims: dims, nodeById: nodeById, offsets: offsets};
 

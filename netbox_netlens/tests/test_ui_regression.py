@@ -329,6 +329,29 @@ class DrawingTest(BrowserTestCase):
             "[...document.querySelectorAll('#netlens-canvas g.node')].map(g => g.textContent)")
         self.assertTrue(any('10.99.0.' in t for t in texts), 'no management IP drawn')
         self.assert_no_box_overlaps()
+        self.assert_text_inside_boxes()
+
+    def assert_text_inside_boxes(self):
+        # Labels and IP lines (incl. the "+N" of milan-nas-01) stay inside
+        # their box at the zoom the drawing is shown at.
+        outside = self.page.evaluate("""() =>
+          [...document.querySelectorAll('#netlens-canvas g.node')].flatMap(g => {
+            const r = g.querySelector('rect').getBBox();
+            return [...g.querySelectorAll('text.nl-node-label, text.nl-node-sublabel')]
+              .map(t => ({text: t.textContent, gap: r.x + r.width - (t.getBBox().x + t.getBBox().width)}))
+              .filter(x => x.gap < 6);
+          })""")
+        self.assertEqual(outside, [], 'text touching or past the box border')
+
+    def test_text_inside_boxes_at_every_size(self):
+        self.require_site('milan-campus')
+        for w, h in ((1920, 1080), (1280, 720), (390, 844)):
+            self.page.set_viewport_size({'width': w, 'height': h})
+            self.open('site=milan-campus')
+            self.assert_text_inside_boxes()
+            self.page.click('#netlens-ips')
+            self.page.wait_for_timeout(400)
+            self.assert_text_inside_boxes()
 
     def test_visible_pills_do_not_overlap(self):
         for site in ('rome-dc', 'milan-campus'):
