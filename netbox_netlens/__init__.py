@@ -2,7 +2,7 @@ from netbox.plugins import PluginConfig
 
 # The one place the version lives: pyproject.toml reads it from here, and
 # the release workflow checks that the pushed tag (vX.Y.Z) matches it.
-__version__ = '0.1.0'
+__version__ = '0.2.0'
 
 
 class NetLensConfig(PluginConfig):
