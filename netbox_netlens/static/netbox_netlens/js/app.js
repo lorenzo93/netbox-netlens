@@ -124,9 +124,11 @@
     });
     chips.appendChild(allChip);
     vlans.forEach(function (vlan) {
+      var key = chipKey(vlan);
       var chip = NL.el('button', {
-        type: 'button', class: 'nl-chip', 'data-vid': String(vlan.vid),
-        title: (NL.CONFIG.strings.vlan || 'VLAN') + ' ' + vlan.vid + (vlan.name ? ' · ' + vlan.name : '')
+        type: 'button', class: 'nl-chip', 'data-vid': String(vlan.vid), 'data-key': key,
+        title: (NL.CONFIG.strings.vlan || 'VLAN') + ' ' + vlan.vid + (vlan.name ? ' · ' + vlan.name : '') +
+               (vlan.site ? ' · ' + vlan.site : '')
       });
       chip.style.setProperty('--nl-chip-color', vlan.color);
       // The border carries the VLAN color (the UI tests read it from there).
@@ -138,8 +140,11 @@
       if (vlan.name) {
         chip.appendChild(NL.el('span', {class: 'nl-chip-name', text: vlan.name}));
       }
+      // Same VID and name in two sites: say whose this one is.
+      if (vlan.qualifier) {
+        chip.appendChild(NL.el('span', {class: 'nl-chip-site', text: vlan.qualifier}));
+      }
       chip.addEventListener('click', function () {
-        var key = 'vlan:' + vlan.vid;
         NL.state.selectedVlan = NL.state.selectedVlan === key ? null : key;
         syncUrl();
         render();
@@ -149,11 +154,18 @@
     syncChipStyles();
   }
 
+  // What selecting a chip puts in the URL: `vlan:<vid>`, or with a site (or
+  // id) when two VLANs in the drawing share the VID (server-side `key`).
+  function chipKey(vlan) {
+    return vlan.key || 'vlan:' + vlan.vid;
+  }
+  NL.chipKey = chipKey;
+
   function syncChipStyles() {
     document.querySelectorAll('#netlens-vlan-chips .nl-chip').forEach(function (chip) {
-      var vid = chip.getAttribute('data-vid');
-      var on = vid === null ? NL.state.selectedVlan === null
-                            : NL.state.selectedVlan === 'vlan:' + vid;
+      var key = chip.getAttribute('data-key');
+      var on = key === null ? NL.state.selectedVlan === null
+                            : NL.state.selectedVlan === key;
       chip.classList.toggle('nl-chip-on', on);
       chip.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
@@ -241,7 +253,7 @@
             var vlan = (data.vlans || []).find(function (v) { return v.id === target; });
             if (vlan) {
               NL.popover.close();
-              NL.state.selectedVlan = 'vlan:' + vlan.vid;
+              NL.state.selectedVlan = chipKey(vlan);
               syncUrl();
               render();
               return;
@@ -467,7 +479,7 @@
       // A VLAN selection that does not exist in this drawing would dim
       // everything with no chip to clear it.
       if (NL.state.selectedVlan && !(data.vlans || []).some(function (v) {
-        return 'vlan:' + v.vid === NL.state.selectedVlan;
+        return chipKey(v) === NL.state.selectedVlan;
       })) {
         NL.state.selectedVlan = null;
         syncUrl();

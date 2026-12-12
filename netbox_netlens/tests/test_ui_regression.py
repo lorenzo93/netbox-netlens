@@ -359,7 +359,7 @@ class DrawingTest(BrowserTestCase):
         outside = self.page.evaluate("""() =>
           [...document.querySelectorAll('#netlens-canvas g.node')].flatMap(g => {
             const r = g.querySelector('rect').getBBox();
-            return [...g.querySelectorAll('text.nl-node-label, text.nl-node-sublabel')]
+            return [...g.querySelectorAll('text.nl-node-label, text.nl-node-sublabel, text.nl-node-detail')]
               .map(t => ({text: t.textContent, gap: r.x + r.width - (t.getBBox().x + t.getBBox().width)}))
               .filter(x => x.gap < 6);
           })""")
@@ -457,6 +457,39 @@ class VlanChipTest(BrowserTestCase):
         dimmed = self.page.evaluate("""() => [...document.querySelectorAll('#netlens-canvas path.nl-line')]
             .filter(l => +l.getAttribute('opacity') === 0.15).length""")
         self.assertGreaterEqual(dimmed, 1)
+
+
+class DuplicateVlanChipTest(BrowserTestCase):
+    """Two sites with their own VLAN 10 "users": two chips, each naming its
+    site, and a click lights up that site's VLAN only."""
+
+    def test_chip_per_site_selects_only_that_site(self):
+        self.require_site('milan-campus')
+        self.open('site=rome-dc&site=milan-campus')
+        chips = self.page.locator('#netlens-vlan-chips .nl-chip', has_text='users')
+        self.assertEqual(chips.count(), 2)
+        self.assertEqual(sorted(chips.locator('.nl-chip-site').all_inner_texts()), ['Milan Campus', 'Rome DC'])
+        chips.filter(has_text='Rome DC').click()
+        self.page.wait_for_timeout(300)
+        state = self.page.evaluate("""() => {
+          const d = NetLens.currentData, site = {};
+          d.nodes.forEach(n => site[n.id] = n.label.startsWith('milan-') ? 'milan' : 'rome');
+          const lit = [...document.querySelectorAll('path.nl-line')]
+            .filter(p => p.getAttribute('opacity') === '1' && p.getAttribute('stroke').startsWith('#'))
+            .map(p => d.lines.find(l => l.id === p.dataset.id)).filter(Boolean);
+          return {sites: [...new Set(lit.map(l => site[l.source]))],
+                  on: [...document.querySelectorAll('#netlens-vlan-chips .nl-chip-on')].map(c => c.textContent)};
+        }""")
+        self.assertEqual(state['sites'], ['rome'])
+        self.assertEqual(state['on'], ['10usersRome DC'])
+        self.assertIn('vlan=vlan%3A10%40rome-dc', self.page.url)
+        # The URL selects the same chip again after a reload.
+        self.page.reload()
+        self.page.wait_for_function(READY, timeout=20000)
+        self.page.wait_for_timeout(300)
+        self.assertEqual(self.page.evaluate(
+            "[...document.querySelectorAll('#netlens-vlan-chips .nl-chip-on')].map(c => c.textContent)"),
+            ['10usersRome DC'])
 
 
 class TaggedUntaggedTest(BrowserTestCase):

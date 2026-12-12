@@ -103,7 +103,11 @@ Dark themes are supported (NetBox's theme toggle applies):
   access and end devices. Same-tier links are drawn as arcs when other boxes
   sit in between; parallel cables fan out; LAGs are one thick purple line.
 - **VLAN chips** highlight the links and devices that carry a VLAN and dim the
-  rest; the selection is kept in the URL (`vlan=vlan:<vid>`).
+  rest; the selection is kept in the URL (`vlan=vlan:<vid>`). With several
+  sites in one drawing, each site's VLAN keeps its own chip; when two chips
+  would read the same (same VID and name), every chip shows its site and a
+  click selects that site's VLAN only (`vlan=vlan:<vid>@<site>`). Devices
+  whose name another site also uses show their site under the name.
 - **Interface names** shows the interface of each end next to that end;
   **IP addresses** adds each device's primary IP. Pills are hidden when you
   zoom out too far to read them.

@@ -131,6 +131,17 @@
   font-weight: 400;
 }
 
+/* Which site's VLAN this is, when two chips would otherwise read the same
+   (kept on phones, where the name is hidden). */
+.nl-chip-site {
+  font-size: 0.85em;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--nl-gray-fill);
+  color: var(--nl-muted);
+  font-weight: 400;
+}
+
 .nl-dot {
   width: 8px;
   height: 8px;
@@ -286,6 +297,12 @@
 
 .nl-node-label {
   fill: var(--nl-text);
+}
+
+/* The site under the name (tunnel endpoints elsewhere, names two sites share). */
+.nl-node-detail {
+  font-size: 11px;
+  fill: var(--nl-muted);
 }
 
 .nl-node-sublabel {

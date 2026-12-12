@@ -67,6 +67,9 @@ def build_physical(data):
 
     # --- device nodes ----------------------------------------------------------
     device_ips = _device_ips(data)
+    # Two sites can each have an "fw-1": those boxes show their site too.
+    from collections import Counter
+    name_count = Counter(d.name for d in data.devices)
     for dev in data.devices:
         tier = tier_for(dev)
         primary_ip = str(dev.primary_ip4.address) if dev.primary_ip4 else (
@@ -92,6 +95,8 @@ def build_physical(data):
             # never set a primary IP).
             'ip': primary_ip or device_ips.get(dev.pk, {}).get('first', ''),
             'card': f'device:{dev.pk}',
+            # Second line in the box: the site, when the name alone is ambiguous.
+            'detail': dev.site.name if name_count[dev.name] > 1 and dev.site_id else None,
         })
 
     # --- device VLAN membership sets (for ALL expansion) ---------------------------
@@ -427,25 +432,61 @@ def _frames(data, nodes):
 
 
 def _chip_list(data, node_vlan_pks):
-    """One chip entry per VLAN a node actually carries (prototype chip order)."""
+    """One chip per VLAN a node carries, ordered by VID.
+
+    Two sites can each have their own VLAN 10 "users": they are different
+    VLANs, so each keeps its chip, and chips that would read the same (same
+    VID and name) say whose they are (`qualifier`: the site, else the VLAN
+    group, else the id). When any chip needs that, every chip shows its site
+    (or group). `key` is what selecting the chip puts in the URL:
+    `vlan:<vid>` while the VID is unique in the drawing, else
+    `vlan:<vid>@<site slug>` (or `vlan:<vid>#<id>`) so a click selects that
+    VLAN only.
+    """
+    from collections import Counter
 
     carried_pks = set()
     for pks in node_vlan_pks.values():
         carried_pks |= set(pks)
     by_pk = {v.pk: v for v in data.vlans}
+    vlans = [by_pk[pk] for pk in carried_pks if pk in by_pk]
+    per_vid = Counter(v.vid for v in vlans)
+    per_label = Counter((v.vid, v.name) for v in vlans)
+    per_site = Counter((v.vid, v.site_id) for v in vlans)
+    # Once one chip needs its site to be told apart, every chip shows its
+    # site, so the bar reads consistently.
+    label_all = any(n > 1 for n in per_label.values())
     chips = []
-    for pk in sorted(carried_pks):
-        vlan = by_pk.get(pk)
-        if vlan is None:
-            continue
+    for vlan in vlans:
+        site = vlan.site if vlan.site_id else None
+        group = vlan.group if getattr(vlan, 'group_id', None) else None
+        if per_vid[vlan.vid] == 1:
+            key = f'vlan:{vlan.vid}'
+        elif site is not None and per_site[(vlan.vid, vlan.site_id)] == 1:
+            key = f'vlan:{vlan.vid}@{site.slug}'
+        else:
+            key = f'vlan:{vlan.vid}#{vlan.pk}'
+        qualifier = None
+        if per_label[(vlan.vid, vlan.name)] > 1:
+            if site is not None and per_site[(vlan.vid, vlan.site_id)] == 1:
+                qualifier = site.name
+            elif group is not None:
+                qualifier = group.name
+            else:
+                qualifier = f'#{vlan.pk}'
+        elif label_all:
+            qualifier = site.name if site is not None else (group.name if group is not None else None)
         chips.append({
             'id': f'vlan:{vlan.pk}',
+            'key': key,
             'vid': vlan.vid,
             'name': vlan.name,
+            'site': site.name if site is not None else None,
+            'qualifier': qualifier,
             'color': vlan_color(vlan.vid),
             'prefix_card': None,
         })
-    return chips
+    return chips  # sorted by finalize()
 
 
 def _frame_for(node, frames):
