@@ -1,0 +1,2 @@
+# Browser tests (R18: pinned with hashes). Regenerate: make requirements
+playwright==1.66.0
