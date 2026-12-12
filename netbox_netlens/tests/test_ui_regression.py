@@ -495,7 +495,8 @@ class TunnelTest(BrowserTestCase):
           ext: [...document.querySelectorAll('g.node.nl-external')].map(g => g.textContent),
           pills: [...document.querySelectorAll('g.nl-pill-tunnel')].map(g =>
             g.querySelector('.nl-pill-text').textContent + ' / ' + g.querySelector('.nl-pill-sub').textContent).sort(),
-          twoLines: [...document.querySelectorAll('g.nl-pill-tunnel')].filter(g => g.style.display !== 'none').every(g =>
+          twoLines: [...document.querySelectorAll('g.nl-pill-tunnel')]
+            .filter(g => g.style.display !== 'none').every(g =>
             g.querySelector('.nl-pill-sub').getBBox().y > g.querySelector('.nl-pill-text').getBBox().y + 8),
           legend: getComputedStyle(document.querySelector('.nl-legend .nl-legend-tunnel')).visibility,
           switchShown: !document.getElementById('netlens-tunnels').closest('.form-check').hidden,
