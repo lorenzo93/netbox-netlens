@@ -28,14 +28,14 @@ class TunnelTest(TestCase):
 
     def tunnel_lines(self, result):
         labels = {n['id']: n['label'] for n in result['nodes']}
-        return sorted((labels[l['source']], labels[l['target']], l['label'])
+        return sorted((labels[l['source']], labels[l['target']], f"{l['label']} / {l['protocol']}")
                       for l in result['lines'] if l['kind'] == 'tunnel')
 
     def test_site_to_site_far_end_is_an_external_box(self):
         result = self.graph(site='rome-dc')
         self.assertEqual(self.tunnel_lines(result), [
-            ('core-1', 'fw-1', 'rome-mgmt-gre · GRE'),
-            ('fw-1', 'milan-fw-1', 'rome-milan · IPsec'),
+            ('core-1', 'fw-1', 'rome-mgmt-gre / GRE'),
+            ('fw-1', 'milan-fw-1', 'rome-milan / IPsec'),
         ])
         ext = [n for n in result['nodes'] if n['kind'] == 'external']
         self.assertEqual([(n['label'], n['detail']) for n in ext], [('milan-fw-1', 'Milan Campus')])
@@ -45,10 +45,10 @@ class TunnelTest(TestCase):
     def test_hub_and_spoke_draws_hub_to_each_spoke_only(self):
         result = self.graph(site='milan-campus')
         self.assertEqual(self.tunnel_lines(result), [
-            ('milan-edge-rtr', 'milan-fw-1', 'milan-branches · WireGuard'),
-            ('milan-edge-rtr', 'naples-rtr', 'milan-branches · WireGuard'),
-            ('milan-edge-rtr', 'turin-rtr', 'milan-branches · WireGuard'),
-            ('milan-fw-1', 'fw-1', 'rome-milan · IPsec'),
+            ('milan-edge-rtr', 'milan-fw-1', 'milan-branches / WireGuard'),
+            ('milan-edge-rtr', 'naples-rtr', 'milan-branches / WireGuard'),
+            ('milan-edge-rtr', 'turin-rtr', 'milan-branches / WireGuard'),
+            ('milan-fw-1', 'fw-1', 'rome-milan / IPsec'),
         ])
         # The drawn end is always the source, its tunnel interface the label.
         line = next(l for l in result['lines'] if (l['label'] or '').startswith('rome-milan'))

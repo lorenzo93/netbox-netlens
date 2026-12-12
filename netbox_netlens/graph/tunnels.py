@@ -140,7 +140,6 @@ def add_tunnels(data, nodes, lines, extra_cards):
     for tunnel in tunnels:
         terms = terms_by_tunnel.get(tunnel.pk, [])
         encap = SHORT_ENCAP.get(tunnel.encapsulation) or _encapsulation(tunnel)
-        label = f'{tunnel.name} · {encap}' if encap else tunnel.name
         drew = False
         for a, b in _pairs(terms):
             a_local = f'{_owner(a.nl_iface)[0]}:{_owner(a.nl_iface)[1].pk}' in drawn
@@ -162,7 +161,8 @@ def add_tunnels(data, nodes, lines, extra_cards):
                 'target': tgt,
                 'source_label': a.nl_iface.name,
                 'target_label': b.nl_iface.name,
-                'label': label,
+                'label': tunnel.name,
+                'protocol': encap,
                 'speed_kbps': None,
                 'width': 2,
                 'planned': tunnel.status == 'planned',

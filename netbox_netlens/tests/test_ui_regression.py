@@ -484,7 +484,7 @@ class TaggedUntaggedTest(BrowserTestCase):
 
 
 class TunnelTest(BrowserTestCase):
-    """VPN tunnels: dashed links with a "name · protocol" pill, the far end of
+    """VPN tunnels: dashed links with a pill (name, protocol below), the far end of
     a site-to-site VPN as an external box, a card, and an on/off switch."""
 
     def state(self):
@@ -492,7 +492,10 @@ class TunnelTest(BrowserTestCase):
           lines: [...document.querySelectorAll('path.nl-line-tunnel')].map(p => p.dataset.id).sort(),
           dashed: [...document.querySelectorAll('path.nl-line-tunnel')].every(p => p.getAttribute('stroke-dasharray')),
           ext: [...document.querySelectorAll('g.node.nl-external')].map(g => g.textContent),
-          pills: [...document.querySelectorAll('g.nl-pill-tunnel')].map(g => g.textContent).sort(),
+          pills: [...document.querySelectorAll('g.nl-pill-tunnel')].map(g =>
+            g.querySelector('.nl-pill-text').textContent + ' / ' + g.querySelector('.nl-pill-sub').textContent).sort(),
+          twoLines: [...document.querySelectorAll('g.nl-pill-tunnel')].filter(g => g.style.display !== 'none').every(g =>
+            g.querySelector('.nl-pill-sub').getBBox().y > g.querySelector('.nl-pill-text').getBBox().y + 8),
           legend: getComputedStyle(document.querySelector('.nl-legend .nl-legend-tunnel')).visibility,
           switchShown: !document.getElementById('netlens-tunnels').closest('.form-check').hidden,
         })""")
@@ -502,7 +505,8 @@ class TunnelTest(BrowserTestCase):
         st = self.state()
         self.assertEqual(len(st['lines']), 2, st)
         self.assertTrue(st['dashed'])
-        self.assertEqual(st['pills'], ['rome-mgmt-gre · GRE', 'rome-milan · IPsec'])
+        self.assertEqual(st['pills'], ['rome-mgmt-gre / GRE', 'rome-milan / IPsec'])
+        self.assertTrue(st['twoLines'], 'protocol is not on its own line under the name')
         self.assertEqual(len(st['ext']), 1)
         self.assertIn('milan-fw-1', st['ext'][0])
         self.assertTrue(st['switchShown'])

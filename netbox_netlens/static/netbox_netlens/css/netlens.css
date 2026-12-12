@@ -369,6 +369,11 @@
   font-weight: 500;
 }
 
+.nl-pill.nl-pill-tunnel .nl-pill-sub {
+  font-size: 10px;
+  font-weight: 400;
+}
+
 /* A tunnel endpoint outside the drawing: a dashed, uncoloured box. */
 .nl-node.nl-external rect {
   fill: var(--nl-canvas-bg);

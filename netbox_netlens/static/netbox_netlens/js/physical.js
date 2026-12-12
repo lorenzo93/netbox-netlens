@@ -798,12 +798,13 @@
 
     // Interface pills: A-side label near A, B-side label near B; a LAG whose
     // two ends share a name gets one pill in the middle (prototype).
-    // A tunnel gets one pill in its middle, "name · protocol" (the card
-    // lists the tunnel interfaces), whatever the interface-name switch says.
+    // A tunnel gets one pill in its middle: its name, and the protocol on a
+    // second line (the card lists the tunnel interfaces), whatever the
+    // interface-name switch says.
     var pillData = [];
     graph.lines.forEach(function (l) {
       if (l.kind === 'tunnel' && l.label) {
-        pillData.push({line: l, text: l.label, end: 'mid', tunnel: true});
+        pillData.push({line: l, text: l.label, sub: l.protocol || '', end: 'mid', tunnel: true});
       }
     });
     if (state.showIfNames) {
@@ -834,7 +835,9 @@
     pillData.forEach(function (p) {
       p.text = p.tunnel ? fitText(p.text, 11, 400, 200)
         : fitText(p.end === 'ab' ? p.text : NL.shortIfName(p.text), 11, 400, p.end === 'ab' ? 180 : 110);
-      p.w = Math.ceil(textWidth(p.text, 11, 400)) + 14;
+      p.sub = p.sub ? fitText(p.sub, 10, 400, 200) : '';
+      p.w = Math.ceil(Math.max(textWidth(p.text, 11, p.tunnel ? 500 : 400), p.sub ? textWidth(p.sub, 10, 400) : 0)) + 14;
+      p.h = p.sub ? 30 : 18;
     });
     var pillsByLine = {};
     pillData.forEach(function (p) {
@@ -853,11 +856,18 @@
         event.stopPropagation();
         openCard(p.line.card, event);
       });
-    pillSel.append('rect').attr('class', 'nl-pill-bg').attr('height', 18).attr('rx', 9)
+    pillSel.append('rect').attr('class', 'nl-pill-bg').attr('height', function (p) { return p.h; })
+      .attr('rx', 9)
       .attr('width', function (p) { return p.w; });
     pillSel.append('text').attr('class', 'nl-pill-text')
       .attr('text-anchor', 'middle').attr('dominant-baseline', 'central')
+      .attr('y', function (p) { return p.sub ? -6 : 0; })
       .text(function (p) { return p.text; });
+    pillSel.filter(function (p) { return p.sub; })
+      .append('text').attr('class', 'nl-pill-sub')
+      .attr('text-anchor', 'middle').attr('dominant-baseline', 'central')
+      .attr('y', 7)
+      .text(function (p) { return p.sub; });
 
     // Warning badge (prototype's amber "!") in the middle of a link.
     var badgeSel = overG.selectAll('g.nl-warn-badge')
@@ -951,7 +961,7 @@
           pt = null;
           for (var si = 0; si < steps.length && !pt; si++) {
             var c = pointAt(pl.g, steps[si]);
-            var rr = {x: c[0] - p.w / 2 - 1, y: c[1] - 10, w: p.w + 2, h: 20};
+            var rr = {x: c[0] - p.w / 2 - 1, y: c[1] - p.h / 2 - 1, w: p.w + 2, h: p.h + 2};
             if (!overlaps(rr, placed) && !overlaps(rr, obstacles)) {
               pt = c;
             }
@@ -987,10 +997,10 @@
           }
           pt = best;
         }
-        rect = {x: pt[0] - p.w / 2 - 1, y: pt[1] - 10, w: p.w + 2, h: 20};
+        rect = {x: pt[0] - p.w / 2 - 1, y: pt[1] - p.h / 2 - 1, w: p.w + 2, h: p.h + 2};
         placed.push(rect);
         el.attr('transform', 'translate(' + pt[0] + ',' + pt[1] + ')');
-        el.select('rect').attr('x', -p.w / 2).attr('y', -9);
+        el.select('rect').attr('x', -p.w / 2).attr('y', -p.h / 2);
       });
       badgeSel.each(function (l) {
         var g = geo(l);
