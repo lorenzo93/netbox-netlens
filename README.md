@@ -32,7 +32,7 @@ Dark themes are supported (NetBox's theme toggle applies):
 1. Install the package into your NetBox virtual environment:
 
    ```bash
-   /opt/netbox/venv/bin/pip install netbox-netlens==0.1.0
+   /opt/netbox/venv/bin/pip install netbox-netlens==0.2.0
    ```
 
 2. Add the plugin to `configuration.py`:
