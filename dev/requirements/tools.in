@@ -1,0 +1,5 @@
+# Tools for lint, build, publish and release checks (R18: pinned with hashes).
+# Regenerate: make requirements
+ruff==0.17.7
+build==1.6.1
+twine==7.0.0

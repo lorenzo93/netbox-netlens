@@ -22,7 +22,7 @@ from django.test.utils import CaptureQueriesContext
 
 from netbox_netlens.graph.build import build_graph
 from netbox_netlens.models import SavedLayout
-from netbox_netlens.tests.sample import build_campus_network, build_sample_network
+from netbox_netlens.sample import build_campus_network, build_sample_network
 
 
 class _GraphTestCase(TestCase):

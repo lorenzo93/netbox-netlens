@@ -1,0 +1,13 @@
+# Line endings and binary files (R34): text is stored with LF everywhere.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.pdf binary
+
+# Vendored minified bundles: no diffs, not counted as project code.
+netbox_netlens/static/netbox_netlens/vendor/** -diff linguist-vendored
+
+# Shell scripts and the Makefile must keep LF even on Windows checkouts.
+*.sh text eol=lf
+Makefile text eol=lf

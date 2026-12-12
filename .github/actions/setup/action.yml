@@ -1,0 +1,37 @@
+name: Set up Python and the pinned tools
+description: >
+  Shared by every job (R36). Optionally clones NetBox first, so that its
+  requirements are part of the pip cache key: dependencies are cached
+  separately from the sources (R19).
+inputs:
+  netbox:
+    description: Also clone NetBox (make netbox-src) for jobs that test against it
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Clone NetBox
+      if: inputs.netbox == 'true'
+      shell: bash
+      run: make netbox-src
+    - name: Python (with NetBox requirements in the cache key)
+      if: inputs.netbox == 'true'
+      # actions/setup-python v7.1.0
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.12.16'
+        cache: pip
+        cache-dependency-path: |
+          dev/requirements/*.txt
+          .ci/netbox/requirements.txt
+    - name: Python
+      if: inputs.netbox != 'true'
+      # actions/setup-python v7.1.0
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.12.16'
+        cache: pip
+        cache-dependency-path: dev/requirements/*.txt
+    - name: Pinned tools
+      shell: bash
+      run: make tools

@@ -1,0 +1,30 @@
+name: Release checks
+
+# On the release pull request (R2, R15) only, so a bad release blocks the
+# merge instead of failing after it:
+#   - it comes from the integration branch (development);
+#   - the version is SemVer and v$VERSION is not released yet (R12, R13);
+#   - its title is "Release v$VERSION" (R14).
+# "edited" re-runs the check when the title is fixed.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Release checks
+    runs-on: ubuntu-24.04
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Check
+        env:
+          # Through env, never interpolated into the script: the title is user input.
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_SOURCE: ${{ github.event.pull_request.head.ref }}
+        run: make check-release
