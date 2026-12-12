@@ -161,6 +161,11 @@ def build_physical(data):
     # --- VMs ------------------------------------------------------------------------
     _add_vms(data, nodes, lines)
 
+    # --- VPN tunnels (and their endpoints outside the drawing) ------------------------
+    from netbox_netlens.graph.tunnels import add_tunnels
+    tunnel_cards = {}
+    add_tunnels(data, nodes, lines, tunnel_cards)
+
     # --- unconnected -------------------------------------------------------------------
     # "Unconnected" means no cable at all (same rule as the unconnected_device
     # finding), not "no line drawn": a search for one device must still draw
@@ -180,7 +185,8 @@ def build_physical(data):
     lines = [l for l in lines if l['source'] in node_ids and l['target'] in node_ids]
 
     # --- grouping ----------------------------------------------------------------------------
-    groups = group_end_devices(nodes, lines)
+    # A tunnel is not where an end device hangs off: group by cables only.
+    groups = group_end_devices(nodes, [l for l in lines if l['kind'] != 'tunnel'])
 
     # --- frames -------------------------------------------------------------------------------
     frames = []
@@ -195,6 +201,7 @@ def build_physical(data):
     vlans_out = _chip_list(data, node_vlan_pks)
 
     extra_cards = _link_cards(data, lines, line_meta, vlans_out)
+    extra_cards.update(tunnel_cards)
     nodes_by_id = {n['id']: n for n in nodes}
     from netbox_netlens.graph.cards import group_card
     for group in groups:

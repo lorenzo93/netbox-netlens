@@ -10,6 +10,7 @@
   --nl-line: #8a8f98;
   --nl-lag: #7f77dd;
   --nl-planned: #ba7517;
+  --nl-tunnel: #c0267a;
   --nl-accent: #2f6fde;
   --nl-warn: #ef9f27;
   --nl-warn-ink: #ffffff;
@@ -36,6 +37,7 @@
   --nl-line: #7c8594;
   --nl-lag: #9f98ee;
   --nl-planned: #e0a040;
+  --nl-tunnel: #f17bb7;
   --nl-accent: #6ea2ff;
   --nl-warn: #ef9f27;
   --nl-warn-ink: #1f2937;
@@ -356,6 +358,32 @@
   stroke-width: 0.75;
 }
 
+/* Tunnel name · protocol, in the tunnel's colour. */
+.nl-pill.nl-pill-tunnel .nl-pill-bg {
+  stroke: var(--nl-tunnel);
+  stroke-width: 1;
+}
+
+.nl-pill.nl-pill-tunnel text {
+  fill: var(--nl-tunnel);
+  font-weight: 500;
+}
+
+.nl-pill.nl-pill-tunnel .nl-pill-sub {
+  font-size: 10px;
+  font-weight: 400;
+}
+
+/* A tunnel endpoint outside the drawing: a dashed, uncoloured box. */
+.nl-node.nl-external rect {
+  fill: var(--nl-canvas-bg);
+  stroke: var(--nl-muted);
+}
+
+.nl-node.nl-external .nl-node-icon {
+  fill: var(--nl-muted);
+}
+
 /* Warning badge on links with warnings (prototype's amber "!" circle). */
 .nl-warn-badge {
   cursor: pointer;
@@ -394,10 +422,19 @@
 .nl-legend-line { stroke: var(--nl-line); stroke-width: 2; }
 .nl-legend-lag { stroke: var(--nl-lag); stroke-width: 4; }
 .nl-legend-planned { stroke: var(--nl-planned); stroke-width: 2; stroke-dasharray: 5 3; }
+.nl-legend-tunnel-line { stroke: var(--nl-tunnel); stroke-width: 2; stroke-linecap: round; }
+.nl-legend-tunnel-glow { stroke: var(--nl-tunnel); stroke-width: 8; stroke-linecap: round; opacity: 0.2; }
+/* Shown only when the drawing has VPN tunnels; switched off, it keeps its
+   place (visibility) so the legend's height never changes. */
+.nl-legend .nl-legend-tunnel { display: none; }
+.nl-legend.nl-has-tunnels .nl-legend-tunnel { display: inline-flex; visibility: hidden; }
+.nl-legend.nl-has-tunnels.nl-tunnels-on .nl-legend-tunnel { visibility: visible; }
 
-/* Shown only while a VLAN chip is selected, in that VLAN's colour. */
-.nl-legend .nl-legend-vlan { display: none; }
-.nl-legend.nl-vlan-on .nl-legend-vlan { display: inline-flex; }
+/* Shown only while a VLAN chip is selected, in that VLAN's colour. The
+   space is always reserved (visibility, not display): a legend that grew or
+   wrapped on a chip click resized the canvas and re-fitted the zoom. */
+.nl-legend .nl-legend-vlan { visibility: hidden; }
+.nl-legend.nl-vlan-on .nl-legend-vlan { visibility: visible; }
 .nl-legend-untagged { stroke: var(--nl-legend-vlan, var(--nl-line)); stroke-width: 3; stroke-linecap: round; }
 .nl-legend-tagged { stroke: var(--nl-legend-vlan, var(--nl-line)); stroke-width: 6; stroke-linecap: round; }
 .nl-legend-tagged-core { stroke: var(--nl-canvas-bg); stroke-width: 3; stroke-linecap: round; }

@@ -6,6 +6,7 @@
     selectedVlan: null,
     showIfNames: true,
     showIps: false,
+    showTunnels: true,
     savePositions: false,
     expandedGroups: new Set()
   };
@@ -200,6 +201,14 @@
     renderChips(data);
     renderFindList(data);
 
+    // The VPN tunnels switch only shows when the drawing has tunnels.
+    var tunnels = document.getElementById('netlens-tunnels');
+    if (tunnels) {
+      tunnels.closest('.form-check').hidden = !(data.lines || []).some(function (l) {
+        return l.kind === 'tunnel';
+      });
+    }
+
     var findingsBtn = document.getElementById('netlens-findings');
     if (findingsBtn) {
       var count = (data.findings || []).length;
@@ -283,6 +292,14 @@
         if (ips.checked && nodes.length && !nodes.some(function (n) { return n.ip || n.primary_ip; })) {
           toast(NL.CONFIG.strings.no_ips, 'info');
         }
+      });
+    }
+    var tunnelsSwitch = document.getElementById('netlens-tunnels');
+    if (tunnelsSwitch) {
+      tunnelsSwitch.checked = NL.state.showTunnels;
+      tunnelsSwitch.addEventListener('change', function () {
+        NL.state.showTunnels = tunnelsSwitch.checked;
+        render();
       });
     }
     var savePos = document.getElementById('netlens-save-positions');
@@ -660,10 +677,17 @@
     window.addEventListener('resize', NL.debounce(sizeCanvas, 100));
     // The toolbar grows when the VLAN chips and buttons arrive (and wraps
     // on narrow screens): the canvas below must shrink with it, or the page
-    // gets a scrollbar.
+    // gets a scrollbar. Same for the legend below it (entries such as
+    // "VPN tunnel" appear with the drawing and can wrap it to two lines).
     var toolbar = document.getElementById('netlens-toolbar');
-    if (toolbar && window.ResizeObserver) {
-      new ResizeObserver(function () { sizeCanvas(); }).observe(toolbar);
+    var legendEl = document.querySelector('.nl-legend');
+    if (window.ResizeObserver) {
+      var ro = new ResizeObserver(function () { sizeCanvas(); });
+      [toolbar, legendEl].forEach(function (el) {
+        if (el) {
+          ro.observe(el);
+        }
+      });
     }
     // A link that already carries a scope opens straight on the drawing.
     NL.NL_TABS.show(hasScope(params) ? 'drawing' : 'filters');

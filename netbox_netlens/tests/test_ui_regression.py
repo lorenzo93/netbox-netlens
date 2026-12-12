@@ -472,15 +472,73 @@ class TaggedUntaggedTest(BrowserTestCase):
             return l ? lab[l.source] + '-' + lab[l.target] : id;
           };
           return {hollow: [...document.querySelectorAll('path.nl-line-core')].map(p => name(p.dataset.id)).sort(),
-                  legend: getComputedStyle(document.querySelector('.nl-legend .nl-legend-vlan')).display};
+                  legend: getComputedStyle(document.querySelector('.nl-legend .nl-legend-vlan')).visibility};
         }""")
         self.assertEqual(state['hollow'], ['core-1-acc-1', 'core-1-acc-2'])
-        self.assertNotEqual(state['legend'], 'none', 'tagged/untagged legend not shown')
+        self.assertEqual(state['legend'], 'visible', 'tagged/untagged legend not shown')
         self.page.locator('#netlens-vlan-chips .nl-chip').first.click()   # All VLANs
         self.page.wait_for_timeout(300)
         self.assertEqual(self.page.evaluate("document.querySelectorAll('path.nl-line-core').length"), 0)
         self.assertEqual(self.page.evaluate(
-            "getComputedStyle(document.querySelector('.nl-legend .nl-legend-vlan')).display"), 'none')
+            "getComputedStyle(document.querySelector('.nl-legend .nl-legend-vlan')).visibility"), 'hidden')
+
+
+class TunnelTest(BrowserTestCase):
+    """VPN tunnels: solid links in a halo with a pill (name, protocol below), the far end of
+    a site-to-site VPN as an external box, a card, and an on/off switch."""
+
+    def state(self):
+        return self.page.evaluate("""() => ({
+          lines: [...document.querySelectorAll('path.nl-line-tunnel')].map(p => p.dataset.id).sort(),
+          solid: [...document.querySelectorAll('path.nl-line-tunnel')].every(p => !p.getAttribute('stroke-dasharray')),
+          glows: [...document.querySelectorAll('path.nl-tunnel-glow')].map(p => p.dataset.id).sort(),
+          ext: [...document.querySelectorAll('g.node.nl-external')].map(g => g.textContent),
+          pills: [...document.querySelectorAll('g.nl-pill-tunnel')].map(g =>
+            g.querySelector('.nl-pill-text').textContent + ' / ' + g.querySelector('.nl-pill-sub').textContent).sort(),
+          twoLines: [...document.querySelectorAll('g.nl-pill-tunnel')]
+            .filter(g => g.style.display !== 'none').every(g =>
+            g.querySelector('.nl-pill-sub').getBBox().y > g.querySelector('.nl-pill-text').getBBox().y + 8),
+          legend: getComputedStyle(document.querySelector('.nl-legend .nl-legend-tunnel')).visibility,
+          switchShown: !document.getElementById('netlens-tunnels').closest('.form-check').hidden,
+        })""")
+
+    def test_tunnels_drawn_with_external_far_end(self):
+        self.open()
+        st = self.state()
+        self.assertEqual(len(st['lines']), 2, st)
+        self.assertTrue(st['solid'], 'tunnels must not be dashed: dashes mean "planned"')
+        self.assertEqual(st['glows'], st['lines'], 'every tunnel needs its halo')
+        self.assertEqual(st['pills'], ['rome-mgmt-gre / GRE', 'rome-milan / IPsec'])
+        self.assertTrue(st['twoLines'], 'protocol is not on its own line under the name')
+        self.assertEqual(len(st['ext']), 1)
+        self.assertIn('milan-fw-1', st['ext'][0])
+        self.assertTrue(st['switchShown'])
+        self.assertEqual(st['legend'], 'visible')
+        # The external box sits above the firewall it connects to.
+        pos = self.positions()
+        ext_id = self.page.evaluate("document.querySelector('g.node.nl-external').dataset.id")
+        self.assertLess(pos[ext_id][1], pos[self.node_id('fw-1')][1])
+
+    def test_tunnel_card(self):
+        self.open()
+        self.page.locator('g.nl-pill-tunnel', has_text='rome-milan').click()
+        pop = self.page.locator('#netlens-pop')
+        pop.wait_for(state='visible')
+        self.assertIn('rome-milan', pop.inner_text())
+        self.assertIn('198.51.100.1/24', pop.inner_text())
+        self.assertIn('site-to-site', pop.inner_text())
+
+    def test_switch_hides_tunnels_and_keeps_positions(self):
+        self.open()
+        before = self.positions()
+        self.page.click('label[for=netlens-tunnels]')
+        self.page.wait_for_timeout(300)
+        st = self.state()
+        self.assertEqual((st['lines'], st['ext'], st['pills'], st['legend']), ([], [], [], 'hidden'))
+        self.page.click('label[for=netlens-tunnels]')
+        self.page.wait_for_timeout(300)
+        self.assertEqual(len(self.state()['lines']), 2)
+        self.assertEqual(self.positions(), before)
 
 
 class PopoverTest(BrowserTestCase):

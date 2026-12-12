@@ -307,3 +307,73 @@ def add_campus_addresses():
         if not device.name.startswith('milan-srv-'):
             device.primary_ip4 = ip
             device.save()
+
+
+def add_sample_tunnels():
+    """VPN tunnels on the sample sites. Idempotent.
+
+    * rome-mgmt-gre: GRE between core-1 and fw-1 (both in rome-dc).
+    * rome-milan: IPsec site-to-site, fw-1 <-> milan-fw-1, with outside IPs
+      and an IPsec profile; each site sees the other end as an external box.
+    * milan-branches: WireGuard hub-and-spoke, hub milan-edge-rtr, spokes
+      milan-fw-1 and two branch routers on their own sites (naples, turin).
+    """
+    from vpn.models import (
+        IKEPolicy, IKEProposal, IPSecPolicy, IPSecProfile, IPSecProposal, Tunnel, TunnelTermination,
+    )
+
+    def tunnel_iface(device_name, name):
+        device = Device.objects.get(name=device_name)
+        iface, _ = Interface.objects.get_or_create(device=device, name=name, defaults={'type': 'virtual'})
+        return iface
+
+    def outside_ip(device_name, address):
+        device = Device.objects.get(name=device_name)
+        iface, _ = Interface.objects.get_or_create(device=device, name='outside', defaults={'type': '1000base-t'})
+        ip, _ = IPAddress.objects.get_or_create(address=address, defaults={'assigned_object': iface})
+        return ip
+
+    def terminate(tunnel, iface, role='peer', ip=None):
+        TunnelTermination.objects.create(tunnel=tunnel, role=role, termination=iface, outside_ip=ip)
+
+    if Device.objects.filter(name='core-1').exists() and not Tunnel.objects.filter(name='rome-mgmt-gre').exists():
+        gre = Tunnel.objects.create(name='rome-mgmt-gre', status='active', encapsulation='gre', tunnel_id=10,
+                                    description='Out-of-band management path')
+        terminate(gre, tunnel_iface('core-1', 'Tunnel10'))
+        terminate(gre, tunnel_iface('fw-1', 'Tunnel10'))
+
+    if not Device.objects.filter(name='milan-fw-1').exists() or not Device.objects.filter(name='fw-1').exists():
+        return
+
+    if not Tunnel.objects.filter(name='rome-milan').exists():
+        ike_prop, _ = IKEProposal.objects.get_or_create(
+            name='ike-aes256-sha256', defaults={'authentication_method': 'preshared-keys',
+                                                'encryption_algorithm': 'aes-256-cbc',
+                                                'authentication_algorithm': 'hmac-sha256', 'group': 14})
+        ike, _ = IKEPolicy.objects.get_or_create(name='ike-v2', defaults={'version': 2})
+        ike.proposals.add(ike_prop)
+        esp_prop, _ = IPSecProposal.objects.get_or_create(
+            name='esp-aes256-gcm', defaults={'encryption_algorithm': 'aes-256-gcm'})
+        esp, _ = IPSecPolicy.objects.get_or_create(name='esp-pfs14', defaults={'pfs_group': 14})
+        esp.proposals.add(esp_prop)
+        profile, _ = IPSecProfile.objects.get_or_create(
+            name='site-to-site', defaults={'mode': 'esp', 'ike_policy': ike, 'ipsec_policy': esp})
+        ipsec = Tunnel.objects.create(name='rome-milan', status='active', encapsulation='ipsec-tunnel',
+                                      ipsec_profile=profile, description='Site-to-site VPN')
+        terminate(ipsec, tunnel_iface('fw-1', 'Tunnel1'), ip=outside_ip('fw-1', '198.51.100.1/24'))
+        terminate(ipsec, tunnel_iface('milan-fw-1', 'Tunnel1'), ip=outside_ip('milan-fw-1', '203.0.113.1/24'))
+
+    if not Tunnel.objects.filter(name='milan-branches').exists():
+        hub = Device.objects.get(name='milan-edge-rtr')
+        wg = Tunnel.objects.create(name='milan-branches', status='active', encapsulation='wireguard',
+                                   description='Branch offices')
+        terminate(wg, tunnel_iface('milan-edge-rtr', 'wg0'), role='hub',
+                  ip=outside_ip('milan-edge-rtr', '203.0.113.2/24'))
+        terminate(wg, tunnel_iface('milan-fw-1', 'wg0'), role='spoke')
+        for n, (slug, name) in enumerate([('naples-branch', 'Naples Branch'), ('turin-branch', 'Turin Branch')],
+                                         start=1):
+            site, _ = Site.objects.get_or_create(slug=slug, defaults={'name': name})
+            router = Device.objects.create(name=f'{slug.split("-")[0]}-rtr', device_type=hub.device_type,
+                                           role=hub.role, status=DeviceStatusChoices.STATUS_ACTIVE, site=site)
+            wg0 = Interface.objects.create(device=router, name='wg0', type='virtual')
+            terminate(wg, wg0, role='spoke', ip=outside_ip(router.name, f'192.0.2.{n}/24'))

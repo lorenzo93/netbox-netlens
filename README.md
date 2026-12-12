@@ -4,7 +4,7 @@ Automatic layer 2 network diagrams from NetBox data.
 
 NetLens draws the topology of your NetBox instance as an interactive diagram:
 devices as tiered boxes, cables as links (with LAG collapse, interface names
-and grouping of end devices), VLAN chips that highlight where each VLAN is
+and grouping of end devices), VPN tunnels, VLAN chips that highlight where each VLAN is
 carried, consistency checks (VLAN/speed/MTU mismatches, duplicate IPs, orphan
 VLANs), detail cards, zoom/pan/drag, saved positions and SVG/PNG/PDF export.
 The graph API also offers a logical (VLAN/prefix) view as JSON.
@@ -107,6 +107,13 @@ Dark themes are supported (NetBox's theme toggle applies):
 - **Interface names** shows the interface of each end next to that end;
   **IP addresses** adds each device's primary IP. Pills are hidden when you
   zoom out too far to read them.
+- **VPN tunnels** (NetBox's VPN → Tunnels) are thin pink links in a soft halo, labelled
+  with the tunnel name and protocol. A hub-and-spoke tunnel draws one link
+  from the hub to each spoke. An endpoint that is not in the drawing (another
+  site, a VM, a device filtered out) is a dashed box above the drawing with its
+  site, so the far end of a site-to-site VPN is visible. The tunnel's card
+  lists every endpoint with its role, interface and outside IP. The switch
+  only appears when the drawing has tunnels.
 - Click a device, link, pill or "!" badge for its detail card (interfaces with
   VLANs and peers, IPs, both ends of a link with their VLAN mode, carried
   VLANs, plain-language warnings). <kbd>Esc</kbd> closes it.

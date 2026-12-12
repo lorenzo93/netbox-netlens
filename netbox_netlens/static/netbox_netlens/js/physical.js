@@ -96,7 +96,8 @@
   function sizeNode(node, state) {
     var t = tierOf(node);
     var label = fitText(node.label, t.font, t.weight, MAX_TEXT);
-    var ip = ipOf(node, state);
+    // An endpoint outside the drawing shows where it lives (its site).
+    var ip = ipOf(node, state) || (node.kind === 'external' ? node.detail || '' : '');
     var textW = Math.max(textWidth(label, t.font, t.weight), ip ? textWidth(ip, 11, 400, 'nl-node-sublabel') : 0);
     var extra = node.kind === 'group' ? 18 : 0;
     return {
@@ -110,15 +111,22 @@
     return sizeNode(node, NL.state || {});
   };
 
+  // Rows top to bottom: tunnel endpoints outside the drawing (the far end
+  // of a VPN), then the tiers.
   function partitionOf(node) {
-    if (node.kind === 'patchpanel') {
-      return 3;
+    if (node.kind === 'external') {
+      return 0;
     }
-    return node.tier === 3 ? 4 : node.tier;
+    if (node.kind === 'patchpanel') {
+      return 4;
+    }
+    return node.tier === 3 ? 5 : node.tier + 1;
   }
 
   // --- visible graph (collapsed groups become one node + one link) ----------
-  function visibleGraph(data, state) {
+  // forLayout: keep the tunnels even when they are switched off, so turning
+  // them on later finds their endpoints already placed.
+  function visibleGraph(data, state, forLayout) {
     var collapsed = {};
     (data.groups || []).forEach(function (g) {
       if (!state.expandedGroups.has(g.id)) {
@@ -159,6 +167,10 @@
         vlans: Object.keys(vlans), untagged_vlans: Object.keys(untagged), warnings: [], card: null
       });
     });
+    if (!forLayout && state.showTunnels === false) {
+      lines = lines.filter(function (l) { return l.kind !== 'tunnel'; });
+      nodes = nodes.filter(function (n) { return n.kind !== 'external'; });
+    }
     var visible = {};
     nodes.forEach(function (n) { visible[n.id] = true; });
     lines = lines.filter(function (l) { return visible[l.source] && visible[l.target]; });
@@ -238,6 +250,14 @@
     graph.nodes.forEach(function (n) { parent[n.id] = n.id; });
     var crossEdges = [];
     graph.lines.forEach(function (l) {
+      // A tunnel rides over the network: it must not reshape the layout,
+      // except to put a far-end box above the device it connects to.
+      if (l.kind === 'tunnel') {
+        if (part[l.source] === 0 || part[l.target] === 0) {
+          crossEdges.push(l);
+        }
+        return;
+      }
       if (part[l.source] === part[l.target]) {
         parent[find(l.source)] = find(l.target);
       } else {
@@ -519,7 +539,7 @@
       Object.keys(R.manual).forEach(function (id) { manual[id] = R.manual[id]; });
       R.manual = manual;
       R.positions = {};
-      var graph = visibleGraph(data, state);
+      var graph = visibleGraph(data, state, true);
       var dims = {};
       graph.nodes.forEach(function (n) { dims[n.id] = sizeNode(n, state); });
       var pending = R.layoutPending = elkLayout(graph, dims).then(function (pos) {
@@ -597,6 +617,9 @@
       if (selectedVid !== null && carries(l) && vlanColor) {
         return vlanColor;
       }
+      if (l.kind === 'tunnel') {
+        return 'var(--nl-tunnel)';
+      }
       if (l.planned) {
         return 'var(--nl-planned)';
       }
@@ -604,6 +627,8 @@
     }
     var legend = document.querySelector('.nl-legend');
     if (legend) {
+      legend.classList.toggle('nl-has-tunnels', (data.lines || []).some(function (l) { return l.kind === 'tunnel'; }));
+      legend.classList.toggle('nl-tunnels-on', state.showTunnels !== false);
       legend.classList.toggle('nl-vlan-on', selectedVid !== null && !!vlanColor);
       legend.style.setProperty('--nl-legend-vlan', vlanColor || '');
     }
@@ -624,7 +649,10 @@
       return w;
     }
     function lineOpacity(l) {
-      return selectedVid !== null && !carries(l) ? 0.15 : 1;
+      if (selectedVid !== null && !carries(l)) {
+        return 0.15;
+      }
+      return l.disabled ? 0.45 : 1;
     }
     // A device is in the VLAN if it carries it, or sits at the end of a
     // link that carries it (a server's NIC usually has no VLAN mode: the
@@ -655,6 +683,20 @@
       return lineGeometry(l, dims, offsets);
     }
 
+    // Tunnels: a faint wide halo under the thin line, like a tube.
+    var glowSel = linesG.selectAll('path.nl-tunnel-glow')
+      .data(graph.lines.filter(function (l) { return l.kind === 'tunnel'; }), function (l) { return l.id; })
+      .join('path')
+      .attr('class', 'nl-tunnel-glow')
+      .attr('data-id', function (l) { return l.id; })
+      .attr('fill', 'none')
+      .attr('d', function (l) { return pathOf(geo(l)); })
+      .attr('stroke', 'var(--nl-tunnel)')
+      .attr('stroke-width', function (l) { return R.selected && R.selected === l.card ? 14 : 10; })
+      .attr('stroke-linecap', 'round')
+      .attr('opacity', function (l) { return lineOpacity(l) * 0.2; })
+      .style('pointer-events', 'none');
+
     // Links: visible path + wide transparent hit path (prototype: 14px).
     var lineSel = linesG.selectAll('path.nl-line')
       .data(graph.lines, function (l) { return l.id; })
@@ -668,6 +710,9 @@
       .attr('stroke-linecap', 'round')
       .attr('opacity', lineOpacity)
       .attr('stroke-dasharray', function (l) {
+        if (l.kind === 'tunnel') {
+          return l.planned ? '6 4' : null;  // dashes mean "planned", as for cables
+        }
         if (l.planned) {
           return '6 4';
         }
@@ -716,6 +761,7 @@
       .attr('class', function (n) {
         return 'node nl-node nl-kind-' + (n.tier in TIER ? n.tier : 3) +
                (n.kind === 'group' ? ' nl-group' : '') +
+               (n.kind === 'external' ? ' nl-external' : '') +
                (R.selected && R.selected === n.card ? ' nl-selected' : '');
       })
       .attr('data-id', function (n) { return n.id; })
@@ -731,7 +777,7 @@
       .attr('height', function (n) { return dims[n.id].h; })
       .attr('rx', 8)
       .attr('stroke-dasharray', function (n) {
-        return n.planned ? '4 3' : (n.kind === 'group' ? '6 3' : null);
+        return n.planned ? '4 3' : (n.kind === 'group' || n.kind === 'external' ? '6 3' : null);
       });
     nodeSel.append('path')
       .attr('class', 'nl-node-icon')
@@ -766,9 +812,20 @@
 
     // Interface pills: A-side label near A, B-side label near B; a LAG whose
     // two ends share a name gets one pill in the middle (prototype).
+    // A tunnel gets one pill in its middle: its name, and the protocol on a
+    // second line (the card lists the tunnel interfaces), whatever the
+    // interface-name switch says.
     var pillData = [];
+    graph.lines.forEach(function (l) {
+      if (l.kind === 'tunnel' && l.label) {
+        pillData.push({line: l, text: l.label, sub: l.protocol || '', end: 'mid', tunnel: true});
+      }
+    });
     if (state.showIfNames) {
       graph.lines.forEach(function (l) {
+        if (l.kind === 'tunnel') {
+          return;
+        }
         if (!l.source_label && !l.target_label) {
           return;
         }
@@ -790,8 +847,11 @@
       });
     }
     pillData.forEach(function (p) {
-      p.text = fitText(p.end === 'ab' ? p.text : NL.shortIfName(p.text), 11, 400, p.end === 'ab' ? 180 : 110);
-      p.w = Math.ceil(textWidth(p.text, 11, 400)) + 14;
+      p.text = p.tunnel ? fitText(p.text, 11, 400, 200)
+        : fitText(p.end === 'ab' ? p.text : NL.shortIfName(p.text), 11, 400, p.end === 'ab' ? 180 : 110);
+      p.sub = p.sub ? fitText(p.sub, 10, 400, 200) : '';
+      p.w = Math.ceil(Math.max(textWidth(p.text, 11, p.tunnel ? 500 : 400), p.sub ? textWidth(p.sub, 10, 400) : 0)) + 14;
+      p.h = p.sub ? 30 : 18;
     });
     var pillsByLine = {};
     pillData.forEach(function (p) {
@@ -804,17 +864,24 @@
     var pillSel = overG.selectAll('g.nl-pill')
       .data(pillData, function (p) { return p.line.id + ':' + p.end; })
       .join('g')
-      .attr('class', 'nl-pill')
+      .attr('class', function (p) { return p.tunnel ? 'nl-pill nl-pill-tunnel' : 'nl-pill'; })
       .style('opacity', function (p) { return lineOpacity(p.line) < 1 ? 0.25 : 1; })
       .on('click', function (event, p) {
         event.stopPropagation();
         openCard(p.line.card, event);
       });
-    pillSel.append('rect').attr('class', 'nl-pill-bg').attr('height', 18).attr('rx', 9)
+    pillSel.append('rect').attr('class', 'nl-pill-bg').attr('height', function (p) { return p.h; })
+      .attr('rx', 9)
       .attr('width', function (p) { return p.w; });
     pillSel.append('text').attr('class', 'nl-pill-text')
       .attr('text-anchor', 'middle').attr('dominant-baseline', 'central')
+      .attr('y', function (p) { return p.sub ? -6 : 0; })
       .text(function (p) { return p.text; });
+    pillSel.filter(function (p) { return p.sub; })
+      .append('text').attr('class', 'nl-pill-sub')
+      .attr('text-anchor', 'middle').attr('dominant-baseline', 'central')
+      .attr('y', 7)
+      .text(function (p) { return p.sub; });
 
     // Warning badge (prototype's amber "!") in the middle of a link.
     var badgeSel = overG.selectAll('g.nl-warn-badge')
@@ -901,7 +968,30 @@
         }
         el.style('display', null);
         var pt, rect;
-        if (pl.t !== undefined) {
+        if (pl.t !== undefined && p.tunnel) {
+          // Several tunnels leave the same hub: slide each name along its
+          // line until it clears the others and the boxes.
+          var steps = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.2, 0.8];
+          pt = null;
+          for (var si = 0; si < steps.length && !pt; si++) {
+            var c = pointAt(pl.g, steps[si]);
+            var rr = {x: c[0] - p.w / 2 - 1, y: c[1] - p.h / 2 - 1, w: p.w + 2, h: p.h + 2};
+            if (!overlaps(rr, placed) && !overlaps(rr, obstacles)) {
+              pt = c;
+            }
+          }
+          if (!pt) {
+            // No free spot: on a link shorter than its name (two boxes side
+            // by side) the pill would cover a box; the card still names it.
+            var gl = Math.hypot(pl.g.p2[0] - pl.g.p1[0], pl.g.p2[1] - pl.g.p1[1]);
+            if (gl < p.w + 24) {
+              el.style('display', 'none');
+              return;
+            }
+            pt = pointAt(pl.g, 0.5);
+          }
+          mids[p.line.id] = p.w;
+        } else if (pl.t !== undefined) {
           pt = pointAt(pl.g, pl.t);
           mids[p.line.id] = p.w;
         } else {
@@ -921,10 +1011,10 @@
           }
           pt = best;
         }
-        rect = {x: pt[0] - p.w / 2 - 1, y: pt[1] - 10, w: p.w + 2, h: 20};
+        rect = {x: pt[0] - p.w / 2 - 1, y: pt[1] - p.h / 2 - 1, w: p.w + 2, h: p.h + 2};
         placed.push(rect);
         el.attr('transform', 'translate(' + pt[0] + ',' + pt[1] + ')');
-        el.select('rect').attr('x', -p.w / 2).attr('y', -9);
+        el.select('rect').attr('x', -p.w / 2).attr('y', -p.h / 2);
       });
       badgeSel.each(function (l) {
         var g = geo(l);
@@ -940,6 +1030,7 @@
 
     function updateLinks(touching) {
       lineSel.filter(touching).attr('d', function (l) { return pathOf(geo(l)); });
+      glowSel.filter(touching).attr('d', function (l) { return pathOf(geo(l)); });
       coreSel.filter(touching).attr('d', function (l) { return pathOf(geo(l)); });
       hitSel.filter(touching).attr('d', function (l) { return pathOf(geo(l)); });
       placeOverlays();
