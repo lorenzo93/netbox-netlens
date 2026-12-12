@@ -484,13 +484,14 @@ class TaggedUntaggedTest(BrowserTestCase):
 
 
 class TunnelTest(BrowserTestCase):
-    """VPN tunnels: dashed links with a pill (name, protocol below), the far end of
+    """VPN tunnels: solid links in a halo with a pill (name, protocol below), the far end of
     a site-to-site VPN as an external box, a card, and an on/off switch."""
 
     def state(self):
         return self.page.evaluate("""() => ({
           lines: [...document.querySelectorAll('path.nl-line-tunnel')].map(p => p.dataset.id).sort(),
-          dashed: [...document.querySelectorAll('path.nl-line-tunnel')].every(p => p.getAttribute('stroke-dasharray')),
+          solid: [...document.querySelectorAll('path.nl-line-tunnel')].every(p => !p.getAttribute('stroke-dasharray')),
+          glows: [...document.querySelectorAll('path.nl-tunnel-glow')].map(p => p.dataset.id).sort(),
           ext: [...document.querySelectorAll('g.node.nl-external')].map(g => g.textContent),
           pills: [...document.querySelectorAll('g.nl-pill-tunnel')].map(g =>
             g.querySelector('.nl-pill-text').textContent + ' / ' + g.querySelector('.nl-pill-sub').textContent).sort(),
@@ -504,7 +505,8 @@ class TunnelTest(BrowserTestCase):
         self.open()
         st = self.state()
         self.assertEqual(len(st['lines']), 2, st)
-        self.assertTrue(st['dashed'])
+        self.assertTrue(st['solid'], 'tunnels must not be dashed: dashes mean "planned"')
+        self.assertEqual(st['glows'], st['lines'], 'every tunnel needs its halo')
         self.assertEqual(st['pills'], ['rome-mgmt-gre / GRE', 'rome-milan / IPsec'])
         self.assertTrue(st['twoLines'], 'protocol is not on its own line under the name')
         self.assertEqual(len(st['ext']), 1)

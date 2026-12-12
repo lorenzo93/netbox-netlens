@@ -683,6 +683,20 @@
       return lineGeometry(l, dims, offsets);
     }
 
+    // Tunnels: a faint wide halo under the thin line, like a tube.
+    var glowSel = linesG.selectAll('path.nl-tunnel-glow')
+      .data(graph.lines.filter(function (l) { return l.kind === 'tunnel'; }), function (l) { return l.id; })
+      .join('path')
+      .attr('class', 'nl-tunnel-glow')
+      .attr('data-id', function (l) { return l.id; })
+      .attr('fill', 'none')
+      .attr('d', function (l) { return pathOf(geo(l)); })
+      .attr('stroke', 'var(--nl-tunnel)')
+      .attr('stroke-width', function (l) { return R.selected && R.selected === l.card ? 14 : 10; })
+      .attr('stroke-linecap', 'round')
+      .attr('opacity', function (l) { return lineOpacity(l) * 0.2; })
+      .style('pointer-events', 'none');
+
     // Links: visible path + wide transparent hit path (prototype: 14px).
     var lineSel = linesG.selectAll('path.nl-line')
       .data(graph.lines, function (l) { return l.id; })
@@ -697,7 +711,7 @@
       .attr('opacity', lineOpacity)
       .attr('stroke-dasharray', function (l) {
         if (l.kind === 'tunnel') {
-          return l.planned ? '2 5' : '8 5';
+          return l.planned ? '6 4' : null;  // dashes mean "planned", as for cables
         }
         if (l.planned) {
           return '6 4';
@@ -1016,6 +1030,7 @@
 
     function updateLinks(touching) {
       lineSel.filter(touching).attr('d', function (l) { return pathOf(geo(l)); });
+      glowSel.filter(touching).attr('d', function (l) { return pathOf(geo(l)); });
       coreSel.filter(touching).attr('d', function (l) { return pathOf(geo(l)); });
       hitSel.filter(touching).attr('d', function (l) { return pathOf(geo(l)); });
       placeOverlays();

@@ -422,7 +422,8 @@
 .nl-legend-line { stroke: var(--nl-line); stroke-width: 2; }
 .nl-legend-lag { stroke: var(--nl-lag); stroke-width: 4; }
 .nl-legend-planned { stroke: var(--nl-planned); stroke-width: 2; stroke-dasharray: 5 3; }
-.nl-legend-tunnel-line { stroke: var(--nl-tunnel); stroke-width: 2; stroke-dasharray: 7 4; }
+.nl-legend-tunnel-line { stroke: var(--nl-tunnel); stroke-width: 2; stroke-linecap: round; }
+.nl-legend-tunnel-glow { stroke: var(--nl-tunnel); stroke-width: 8; stroke-linecap: round; opacity: 0.2; }
 /* Shown only when the drawing has VPN tunnels; switched off, it keeps its
    place (visibility) so the legend's height never changes. */
 .nl-legend .nl-legend-tunnel { display: none; }

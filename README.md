@@ -107,7 +107,7 @@ Dark themes are supported (NetBox's theme toggle applies):
 - **Interface names** shows the interface of each end next to that end;
   **IP addresses** adds each device's primary IP. Pills are hidden when you
   zoom out too far to read them.
-- **VPN tunnels** (NetBox's VPN → Tunnels) are dashed pink links labelled
+- **VPN tunnels** (NetBox's VPN → Tunnels) are thin pink links in a soft halo, labelled
   with the tunnel name and protocol. A hub-and-spoke tunnel draws one link
   from the hub to each spoke. An endpoint that is not in the drawing (another
   site, a VM, a device filtered out) is a dashed box above the drawing with its
