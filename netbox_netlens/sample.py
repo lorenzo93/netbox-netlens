@@ -377,3 +377,28 @@ def add_sample_tunnels():
                                            role=hub.role, status=DeviceStatusChoices.STATUS_ACTIVE, site=site)
             wg0 = Interface.objects.create(device=router, name='wg0', type='virtual')
             terminate(wg, wg0, role='spoke', ip=outside_ip(router.name, f'192.0.2.{n}/24'))
+
+
+def add_campus_duplicate_name():
+    """A second `ap-1`, in milan-campus (rome-dc has one too), cabled to
+    milan-bldg3-acc-06 Gi1/0/9: with both sites drawn, each box shows its
+    site under the name. Idempotent; also moves an `ap-1` left on another
+    switch by an earlier version onto acc-06."""
+    site = Site.objects.filter(slug='milan-campus').first()
+    rome_ap = Device.objects.filter(name='ap-1', site__slug='rome-dc').first()
+    if site is None or rome_ap is None:
+        return
+    switch = Device.objects.get(name='milan-bldg3-acc-06')
+    ap = Device.objects.filter(name='ap-1', site=site).first()
+    if ap is None:
+        ap = Device.objects.create(name='ap-1', site=site, device_type=rome_ap.device_type, role=rome_ap.role,
+                                   status=DeviceStatusChoices.STATUS_ACTIVE)
+    nic, _ = Interface.objects.get_or_create(device=ap, name='eth0', defaults={'type': '1000base-t'})
+    if nic.cable is not None:
+        peer = nic.link_peers[0] if nic.link_peers else None
+        if getattr(peer, 'device_id', None) == switch.pk:
+            return
+        nic.cable.delete()
+        nic.refresh_from_db()
+    port, _ = Interface.objects.get_or_create(device=switch, name='Gi1/0/9', defaults={'type': '1000base-t'})
+    Cable.objects.create(a_terminations=[port], b_terminations=[nic], status=LinkStatusChoices.STATUS_CONNECTED)

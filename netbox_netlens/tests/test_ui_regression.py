@@ -178,6 +178,18 @@ class BrowserTestCase(SimpleTestCase):
         self.page.wait_for_timeout(150)
         return chips[index]
 
+    def assert_text_inside_boxes(self):
+        # Labels and IP lines (incl. the "+N" of milan-nas-01) stay inside
+        # their box at the zoom the drawing is shown at.
+        outside = self.page.evaluate("""() =>
+          [...document.querySelectorAll('#netlens-canvas g.node')].flatMap(g => {
+            const r = g.querySelector('rect').getBBox();
+            return [...g.querySelectorAll('text.nl-node-label, text.nl-node-sublabel, text.nl-node-detail')]
+              .map(t => ({text: t.textContent, gap: r.x + r.width - (t.getBBox().x + t.getBBox().width)}))
+              .filter(x => x.gap < 6);
+          })""")
+        self.assertEqual(outside, [], 'text touching or past the box border')
+
 
 class PositionsSurviveRedrawTest(BrowserTestCase):
     """Reported bug: changing the VLAN put moved items back where they were."""
@@ -353,18 +365,6 @@ class DrawingTest(BrowserTestCase):
         self.assert_no_box_overlaps()
         self.assert_text_inside_boxes()
 
-    def assert_text_inside_boxes(self):
-        # Labels and IP lines (incl. the "+N" of milan-nas-01) stay inside
-        # their box at the zoom the drawing is shown at.
-        outside = self.page.evaluate("""() =>
-          [...document.querySelectorAll('#netlens-canvas g.node')].flatMap(g => {
-            const r = g.querySelector('rect').getBBox();
-            return [...g.querySelectorAll('text.nl-node-label, text.nl-node-sublabel, text.nl-node-detail')]
-              .map(t => ({text: t.textContent, gap: r.x + r.width - (t.getBBox().x + t.getBBox().width)}))
-              .filter(x => x.gap < 6);
-          })""")
-        self.assertEqual(outside, [], 'text touching or past the box border')
-
     def test_text_inside_boxes_at_every_size(self):
         self.require_site('milan-campus')
         for w, h in ((1920, 1080), (1280, 720), (390, 844)):
@@ -490,6 +490,20 @@ class DuplicateVlanChipTest(BrowserTestCase):
         self.assertEqual(self.page.evaluate(
             "[...document.querySelectorAll('#netlens-vlan-chips .nl-chip-on')].map(c => c.textContent)"),
             ['10usersRome DC'])
+
+
+class DuplicateDeviceNameTest(BrowserTestCase):
+    """rome-dc and milan-campus each have an ap-1 (sample data): with both
+    sites drawn, each box shows its site under the name."""
+
+    def test_same_name_boxes_show_their_site(self):
+        self.require_site('milan-campus')
+        self.open('site=rome-dc&site=milan-campus')
+        details = self.page.evaluate("""() => [...document.querySelectorAll('g.node')]
+          .filter(g => g.querySelector('.nl-node-label').textContent === 'ap-1')
+          .map(g => (g.querySelector('.nl-node-detail') || {}).textContent).sort()""")
+        self.assertEqual(details, ['Milan Campus', 'Rome DC'])
+        self.assert_text_inside_boxes()
 
 
 class TaggedUntaggedTest(BrowserTestCase):
