@@ -32,7 +32,7 @@ Dark themes are supported (NetBox's theme toggle applies):
 1. Install the package into your NetBox virtual environment:
 
    ```bash
-   /opt/netbox/venv/bin/pip install netbox-netlens
+   /opt/netbox/venv/bin/pip install netbox-netlens==0.2.0
    ```
 
 2. Add the plugin to `configuration.py`:
@@ -143,40 +143,51 @@ user's default options.
 
 ## Development
 
-CI (`.github/workflows/ci.yml`) runs on every push to `main` and on pull
-requests:
+Every build step is a `make` target, the same on your machine and in CI
+(`make help` lists them):
 
-- **Lint:** `ruff check netbox_netlens dev` and a syntax check of the JS files.
-- **Unit tests:** `manage.py test netbox_netlens` on NetBox 4.7.0 (the oldest
-  supported) and the latest 4.7 release, with PostgreSQL and Redis.
-- **Browser tests:** a NetBox with the sample networks
-  (`manage.py netlens_load_sample --campus`) and Playwright/Chromium. In CI
-  they must run (`NETLENS_UI_REQUIRED=1`); locally they skip when no server
-  is reachable.
-- **Build:** the wheel and sdist, checked with `twine check`.
+```bash
+make tools          # pinned lint/build/publish tools (dev/requirements/tools.txt)
+make lint           # ruff + JS syntax check
+make build          # wheel + sdist in dist/, verified, with SHA256SUMS
+make netbox         # clone NetBox into .ci/netbox, install it with the plugin, migrate
+make test           # unit tests
+make browser-deps sample serve test-browser   # browser tests (Playwright)
+```
 
-`dev/ci/setup-netbox.sh` installs NetBox with the plugin in the same way on
-your machine (see its header for the environment variables).
+`make netbox` needs PostgreSQL and Redis; see `dev/ci/setup-netbox.sh` for
+the settings (`NETBOX_VERSION`, `NETBOX_DIR`, `DB_*`, `REDIS_HOST`). Tool
+versions are pinned with hashes in `dev/requirements/*.txt`; change the
+`.in` files and run `make requirements` to update them.
+
+### Branches and CI
+
+- Work on a short-lived branch and open a pull request into `development`.
+- CI (`.github/workflows/ci.yml`) validates pull requests that touch the
+  plugin, its packaging or the pipeline: lint first, then the package build,
+  unit tests on NetBox 4.7.0 and 4.7.7, and the browser tests.
+- `main` is the release branch: only release pull requests from
+  `development` are merged into it, and only `main` publishes.
 
 ## Releasing
 
-The version lives only in `netbox_netlens/__init__.py` (`__version__`).
-Bump it, commit, then push a matching tag:
+1. On `development`, bump `__version__` in `netbox_netlens/__init__.py`
+   (SemVer; this is the only place the version is set).
+2. Open a pull request from `development` into `main` titled exactly
+   `Release vX.Y.Z`. The release checks fail unless the version is new, the
+   title matches and the source is `development`.
+3. Merge it. `.github/workflows/release.yml` then runs CI again, publishes
+   the wheel and sdist to PyPI, creates the tag `vX.Y.Z` and a GitHub Release
+   with the same files, `SHA256SUMS` and generated notes. Nobody tags by
+   hand; if any step fails, no tag or release is created.
 
-```bash
-git tag -a v0.2.0 -m "NetLens 0.2.0"
-git push origin v0.2.0
-```
+One-time setup on GitHub and PyPI:
 
-`.github/workflows/release.yml` checks that the tag matches `__version__`,
-runs the full CI, and creates a GitHub Release with the wheel, the sdist and
-generated release notes. A tag with a suffix (`v0.2.0-rc1`) makes a
-pre-release.
-
-Publishing to PyPI is ready but off. To turn it on: add a trusted publisher
-on pypi.org for this repository (workflow `release.yml`, environment `pypi`),
-create the `pypi` environment in the repository settings, and set the
-repository variable `PUBLISH_TO_PYPI` to `true`. No API token is needed.
+- PyPI: add a trusted publisher for this repository (workflow `release.yml`,
+  environment `pypi`). No API token is stored.
+- GitHub: create the `pypi` environment and limit it to the `main` branch;
+  protect `main` and `development` (pull requests only, required checks:
+  CI, and "Release checks" on `main`).
 
 ## License
 

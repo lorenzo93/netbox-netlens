@@ -4,7 +4,7 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from netbox_netlens.tests.sample import build_sample_network
+from netbox_netlens.sample import build_sample_network
 
 
 class PermissionTest(TestCase):

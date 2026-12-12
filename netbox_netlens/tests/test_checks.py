@@ -3,7 +3,7 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 
 from netbox_netlens.graph.build import build_graph
-from netbox_netlens.tests.sample import build_sample_network
+from netbox_netlens.sample import build_sample_network
 
 
 class ChecksTest(TestCase):

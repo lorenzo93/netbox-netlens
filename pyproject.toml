@@ -1,5 +1,6 @@
 [build-system]
-requires = ["setuptools>=77", "wheel"]
+# Pinned build backend (R18).
+requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -19,9 +20,15 @@ version = {attr = "netbox_netlens.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["netbox_netlens*"]
+# Tests do not ship (R20); the sample networks live in netbox_netlens.sample.
+exclude = ["netbox_netlens.tests*"]
 
 [tool.setuptools.package-data]
 netbox_netlens = ["templates/**/*", "static/**/*"]
+
+[tool.setuptools.exclude-package-data]
+# include-package-data would otherwise add the excluded tests back as data.
+netbox_netlens = ["tests/*"]
 [tool.ruff]
 line-length = 120
 target-version = "py312"

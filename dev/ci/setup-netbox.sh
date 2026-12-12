@@ -1,28 +1,26 @@
 #!/bin/bash
-# Install NetBox next to this plugin and configure it for the test suites.
-#
-# Used by .github/workflows/ci.yml; also works locally against any
-# PostgreSQL + Redis. Environment:
-#   NETBOX_VERSION  NetBox git tag            (default v4.7.7)
-#   NETBOX_DIR      where to clone NetBox     (default ./.ci/netbox)
+# Install the NetBox in $NETBOX_DIR (cloned by `make netbox-src`) with this
+# plugin, configure it for the test suites and migrate. Called by
+# `make netbox`; safe to re-run (R22). Needs PostgreSQL + Redis. Environment:
+#   NETBOX_DIR      the NetBox checkout       (default ./.ci/netbox)
+#   PYTHON          interpreter               (default python)
 #   DB_HOST/DB_USER/DB_PASSWORD/DB_NAME, REDIS_HOST
 # Prints nothing secret: the SECRET_KEY is random per run.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-NETBOX_VERSION=${NETBOX_VERSION:-v4.7.7}
 NETBOX_DIR=${NETBOX_DIR:-$ROOT/.ci/netbox}
+PYTHON=${PYTHON:-python}
 
-if [ ! -d "$NETBOX_DIR/.git" ]; then
-  git clone --quiet --depth 1 --branch "$NETBOX_VERSION" \
-    https://github.com/netbox-community/netbox.git "$NETBOX_DIR"
+if [ ! -f "$NETBOX_DIR/requirements.txt" ]; then
+  echo "NetBox not found in $NETBOX_DIR: run 'make netbox-src' first" >&2
+  exit 1
 fi
 
-python -m pip install --quiet --upgrade pip
-python -m pip install --quiet -r "$NETBOX_DIR/requirements.txt"
-python -m pip install --quiet -e "$ROOT"
+"$PYTHON" -m pip install --quiet -r "$NETBOX_DIR/requirements.txt"
+"$PYTHON" -m pip install --quiet -e "$ROOT"
 
-SECRET_KEY=$(python -c 'import secrets; print(secrets.token_urlsafe(60))')
+SECRET_KEY=$("$PYTHON" -c 'import secrets; print(secrets.token_urlsafe(60))')
 cat > "$NETBOX_DIR/netbox/netbox/configuration.py" <<EOF
 import os
 
@@ -49,5 +47,5 @@ PLUGINS_CONFIG = {'netbox_netlens': {}}
 EOF
 
 cd "$NETBOX_DIR/netbox"
-python manage.py migrate --no-input --verbosity 0
-echo "NetBox $NETBOX_VERSION ready in $NETBOX_DIR"
+"$PYTHON" manage.py migrate --no-input --verbosity 0
+echo "NetBox ready in $NETBOX_DIR"
