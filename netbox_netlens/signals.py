@@ -3,11 +3,11 @@ from django.db.models.signals import m2m_changed, post_delete, post_save
 from django.dispatch import receiver
 
 # Apps whose objects feed the graph (devices, cables, VLANs, IPs, VMs,
-# circuits, wireless, tenants, tags/custom fields) plus users (saved default
+# circuits, wireless, VPN tunnels, tenants, tags/custom fields) plus users (saved default
 # options live in UserConfig). Saves elsewhere — sessions, change logging,
 # NetLens' own saved layouts (positions are never cached) — leave the cached
 # graphs alone.
-GRAPH_APPS = {'dcim', 'ipam', 'virtualization', 'circuits', 'wireless', 'tenancy', 'extras', 'users'}
+GRAPH_APPS = {'dcim', 'ipam', 'virtualization', 'circuits', 'wireless', 'vpn', 'tenancy', 'extras', 'users'}
 
 
 def _bump():
