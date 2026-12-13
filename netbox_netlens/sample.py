@@ -424,3 +424,28 @@ def add_campus_duplicate_name():
         nic.refresh_from_db()
     port, _ = Interface.objects.get_or_create(device=switch, name='Gi1/0/9', defaults={'type': '1000base-t'})
     Cable.objects.create(a_terminations=[port], b_terminations=[nic], status=LinkStatusChoices.STATUS_CONNECTED)
+
+
+def add_campus_vms():
+    """milan-vmware: a cluster on milan-srv-01 and milan-srv-02. srv-01 runs
+    3 VMs, srv-02 runs 9 (more than the group threshold, so they collapse
+    into "9 VMs"), and milan-vm-unpinned has the cluster but no host (it is
+    drawn under the cluster's first host). Idempotent."""
+    from virtualization.models import Cluster, ClusterType, VirtualMachine
+
+    hosts = list(Device.objects.filter(name__in=['milan-srv-01', 'milan-srv-02']).order_by('name'))
+    if len(hosts) != 2 or Cluster.objects.filter(name='milan-vmware').exists():
+        return
+    ctype, _ = ClusterType.objects.get_or_create(name='VMware vSphere', defaults={'slug': 'vmware-vsphere'})
+    cluster = Cluster.objects.create(name='milan-vmware', type=ctype, scope=hosts[0].site)
+    for host in hosts:
+        host.cluster = cluster
+        host.save()
+    role, _ = DeviceRole.objects.get_or_create(slug='vm-server', defaults={'name': 'VM server', 'vm_role': True})
+    names = {hosts[0]: ['milan-web-01', 'milan-db-01', 'milan-app-01'],
+             hosts[1]: [f'milan-ci-runner-{n:02d}' for n in range(1, 10)]}
+    for host, vm_names in names.items():
+        for name in vm_names:
+            VirtualMachine.objects.create(name=name, cluster=cluster, device=host, site=host.site, role=role,
+                                          status='active')
+    VirtualMachine.objects.create(name='milan-vm-unpinned', cluster=cluster, site=hosts[0].site, status='active')

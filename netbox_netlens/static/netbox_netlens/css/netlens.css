@@ -11,6 +11,8 @@
   --nl-lag: #7f77dd;
   --nl-planned: #ba7517;
   --nl-tunnel: #c0267a;
+  --nl-vm: #0e7490;
+  --nl-vm-fill: #e6f4f8;
   --nl-accent: #2f6fde;
   --nl-warn: #ef9f27;
   --nl-warn-ink: #ffffff;
@@ -38,6 +40,8 @@
   --nl-lag: #9f98ee;
   --nl-planned: #e0a040;
   --nl-tunnel: #f17bb7;
+  --nl-vm: #67c6dd;
+  --nl-vm-fill: #0c3340;
   --nl-accent: #6ea2ff;
   --nl-warn: #ef9f27;
   --nl-warn-ink: #1f2937;
@@ -401,6 +405,16 @@
   fill: var(--nl-muted);
 }
 
+/* A virtual machine (or a group of them) under its host. */
+.nl-node.nl-vm rect {
+  fill: var(--nl-vm-fill);
+  stroke: var(--nl-vm);
+}
+
+.nl-node.nl-vm .nl-node-icon {
+  fill: var(--nl-vm);
+}
+
 /* Warning badge on links with warnings (prototype's amber "!" circle). */
 .nl-warn-badge {
   cursor: pointer;
@@ -444,6 +458,9 @@
 /* Shown only when the drawing has VPN tunnels; switched off, it keeps its
    place (visibility) so the legend's height never changes. */
 .nl-legend .nl-legend-tunnel { display: none; }
+.nl-legend-vm-line { stroke: var(--nl-line); stroke-width: 1.5; stroke-dasharray: 3 3; }
+.nl-legend .nl-legend-vm { display: none; }
+.nl-legend.nl-vms-on .nl-legend-vm { display: inline-flex; }
 .nl-legend.nl-has-tunnels .nl-legend-tunnel { display: inline-flex; visibility: hidden; }
 .nl-legend.nl-has-tunnels.nl-tunnels-on .nl-legend-tunnel { visibility: visible; }
 

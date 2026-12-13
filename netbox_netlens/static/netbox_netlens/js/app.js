@@ -7,6 +7,7 @@
     showIfNames: true,
     showIps: false,
     showTunnels: true,
+    showVms: false,
     savePositions: false,
     expandedGroups: new Set()
   };
@@ -221,6 +222,14 @@
       });
     }
 
+    // The VM switch only shows when VMs run on a drawn device.
+    var vms = document.getElementById('netlens-vms');
+    if (vms) {
+      vms.closest('.form-check').hidden = !(data.nodes || []).some(function (n) {
+        return n.kind === 'vm';
+      });
+    }
+
     var findingsBtn = document.getElementById('netlens-findings');
     if (findingsBtn) {
       var count = (data.findings || []).length;
@@ -311,6 +320,16 @@
       tunnelsSwitch.checked = NL.state.showTunnels;
       tunnelsSwitch.addEventListener('change', function () {
         NL.state.showTunnels = tunnelsSwitch.checked;
+        render();
+      });
+    }
+    var vmsSwitch = document.getElementById('netlens-vms');
+    if (vmsSwitch) {
+      vmsSwitch.checked = NL.state.showVms;
+      vmsSwitch.addEventListener('change', function () {
+        NL.state.showVms = vmsSwitch.checked;
+        // VMs get a row of their own: lay the drawing out again.
+        NL.physical.relayout();
         render();
       });
     }

@@ -354,6 +354,32 @@ class DrawingTest(BrowserTestCase):
                 }""")
                 self.assertTrue(visible, 'expanded servers are off screen')
 
+    def test_vm_switch_draws_vms_below_their_hosts(self):
+        self.require_site('milan-campus')
+        self.open('site=rome-dc')
+        self.assertFalse(self.page.is_visible('#netlens-vms'), 'VM switch shown without VMs')
+        for size in ((1600, 1000), (390, 844)):
+            with self.subTest(size=size):
+                self.page.set_viewport_size({'width': size[0], 'height': size[1]})
+                self.open('site=milan-campus')
+                self.assertFalse([n for n in self.nodes() if n['label'].startswith('milan-web-')])
+                self.page.click('#netlens-vms')
+                self.page.wait_for_function(
+                    "() => document.querySelectorAll('#netlens-canvas g.node.nl-vm').length >= 5", timeout=20000)
+                self.page.wait_for_timeout(250)
+                labels = [n['label'] for n in self.nodes()]
+                self.assertIn('milan-web-01', labels)
+                self.assertIn('9 VMs', labels)
+                # The VMs are a row below the servers' (collapsed) group.
+                pos = self.positions()
+                group = next(n['id'] for n in self.nodes() if n['label'] == '12 servers')
+                self.assertGreater(pos[self.node_id('milan-web-01')][1], pos[group][1])
+                self.assert_no_box_overlaps()
+                self.assert_text_inside_boxes()
+                self.page.click('#netlens-vms')
+                self.page.wait_for_timeout(1500)
+                self.assertEqual(self.page.locator('#netlens-canvas g.node.nl-vm').count(), 0)
+
     def test_ip_switch_shows_addresses(self):
         self.require_site('milan-campus')
         self.open('site=milan-campus')
