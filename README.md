@@ -4,7 +4,7 @@ Automatic layer 2 network diagrams from NetBox data.
 
 NetLens draws the topology of your NetBox instance as an interactive diagram:
 devices as tiered boxes, cables as links (with LAG collapse, interface names
-and grouping of end devices), VLAN chips that highlight where each VLAN is
+and grouping of end devices), VPN tunnels, VLAN chips that highlight where each VLAN is
 carried, consistency checks (VLAN/speed/MTU mismatches, duplicate IPs, orphan
 VLANs), detail cards, zoom/pan/drag, saved positions and SVG/PNG/PDF export.
 The graph API also offers a logical (VLAN/prefix) view as JSON.
@@ -32,7 +32,7 @@ Dark themes are supported (NetBox's theme toggle applies):
 1. Install the package into your NetBox virtual environment:
 
    ```bash
-   /opt/netbox/venv/bin/pip install netbox-netlens==0.2.0
+   /opt/netbox/venv/bin/pip install netbox-netlens==0.3.0
    ```
 
 2. Add the plugin to `configuration.py`:
@@ -103,10 +103,21 @@ Dark themes are supported (NetBox's theme toggle applies):
   access and end devices. Same-tier links are drawn as arcs when other boxes
   sit in between; parallel cables fan out; LAGs are one thick purple line.
 - **VLAN chips** highlight the links and devices that carry a VLAN and dim the
-  rest; the selection is kept in the URL (`vlan=vlan:<vid>`).
+  rest; the selection is kept in the URL (`vlan=vlan:<vid>`). With several
+  sites in one drawing, each site's VLAN keeps its own chip; when two chips
+  would read the same (same VID and name), every chip shows its site and a
+  click selects that site's VLAN only (`vlan=vlan:<vid>@<site>`). Devices
+  whose name another site also uses show their site under the name.
 - **Interface names** shows the interface of each end next to that end;
   **IP addresses** adds each device's primary IP. Pills are hidden when you
   zoom out too far to read them.
+- **VPN tunnels** (NetBox's VPN → Tunnels) are thin pink links in a soft halo, labelled
+  with the tunnel name and protocol. A hub-and-spoke tunnel draws one link
+  from the hub to each spoke. An endpoint that is not in the drawing (another
+  site, a VM, a device filtered out) is a dashed box above the drawing with its
+  site, so the far end of a site-to-site VPN is visible. The tunnel's card
+  lists every endpoint with its role, interface and outside IP. The switch
+  only appears when the drawing has tunnels.
 - Click a device, link, pill or "!" badge for its detail card (interfaces with
   VLANs and peers, IPs, both ends of a link with their VLAN mode, carried
   VLANs, plain-language warnings). <kbd>Esc</kbd> closes it.

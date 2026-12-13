@@ -15,7 +15,9 @@ def finalize(data, nodes, lines, bars, memberships, vlans, frames, groups,
     lines.sort(key=lambda l: l['id'])
     bars.sort(key=lambda b: b['id'])
     memberships.sort(key=lambda m: m['id'])
-    vlans.sort(key=lambda v: v['id'])
+    # By VID (not by the 'vlan:<pk>' string, where 'vlan:10' < 'vlan:9'), so
+    # the same VID of two sites sits side by side.
+    vlans.sort(key=lambda v: (v.get('vid') or 0, v.get('name') or '', v.get('qualifier') or '', v['id']))
     frames.sort(key=lambda f: f['id'])
     groups.sort(key=lambda g: g['id'])
 

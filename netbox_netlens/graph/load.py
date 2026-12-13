@@ -87,8 +87,13 @@ def load(user, query_dict, view='physical', options=None):
     # would refetch each far end bare and cost several queries per cable.
     _resolve_endpoints(data, path_by_id, iface_ct)
 
+    # --- VPN tunnels (physical view) -----------------------------------------
+    if view == 'physical':
+        from netbox_netlens.graph.tunnels import load_tunnels
+        load_tunnels(data, user, [i.pk for i in data.interfaces if getattr(i, 'device_id', None)])
+
     # --- VLANs -----------------------------------------------------------
-    data.vlans = list(VLAN.objects.restrict(user, 'view').all())
+    data.vlans = list(VLAN.objects.restrict(user, 'view').select_related('site', 'group'))
 
     # --- IP addresses assigned to those interfaces ---------------------------
     assigned_cts = [ContentType.objects.get_for_model(Interface)]

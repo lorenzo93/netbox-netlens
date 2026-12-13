@@ -29,3 +29,7 @@ class Data:
     ip_ranges: list = field(default_factory=list)
     # interface pk -> far-end interface objects of its complete cable path
     endpoints: dict = field(default_factory=dict)
+    # VPN tunnels with a termination on a loaded device interface, and all of
+    # their terminations (each with `nl_iface` resolved; see tunnels.py)
+    tunnels: list = field(default_factory=list)
+    tunnel_terminations: list = field(default_factory=list)

@@ -6,6 +6,7 @@
     selectedVlan: null,
     showIfNames: true,
     showIps: false,
+    showTunnels: true,
     savePositions: false,
     expandedGroups: new Set()
   };
@@ -123,9 +124,11 @@
     });
     chips.appendChild(allChip);
     vlans.forEach(function (vlan) {
+      var key = chipKey(vlan);
       var chip = NL.el('button', {
-        type: 'button', class: 'nl-chip', 'data-vid': String(vlan.vid),
-        title: (NL.CONFIG.strings.vlan || 'VLAN') + ' ' + vlan.vid + (vlan.name ? ' · ' + vlan.name : '')
+        type: 'button', class: 'nl-chip', 'data-vid': String(vlan.vid), 'data-key': key,
+        title: (NL.CONFIG.strings.vlan || 'VLAN') + ' ' + vlan.vid + (vlan.name ? ' · ' + vlan.name : '') +
+               (vlan.site ? ' · ' + vlan.site : '')
       });
       chip.style.setProperty('--nl-chip-color', vlan.color);
       // The border carries the VLAN color (the UI tests read it from there).
@@ -137,8 +140,11 @@
       if (vlan.name) {
         chip.appendChild(NL.el('span', {class: 'nl-chip-name', text: vlan.name}));
       }
+      // Same VID and name in two sites: say whose this one is.
+      if (vlan.qualifier) {
+        chip.appendChild(NL.el('span', {class: 'nl-chip-site', text: vlan.qualifier}));
+      }
       chip.addEventListener('click', function () {
-        var key = 'vlan:' + vlan.vid;
         NL.state.selectedVlan = NL.state.selectedVlan === key ? null : key;
         syncUrl();
         render();
@@ -148,11 +154,18 @@
     syncChipStyles();
   }
 
+  // What selecting a chip puts in the URL: `vlan:<vid>`, or with a site (or
+  // id) when two VLANs in the drawing share the VID (server-side `key`).
+  function chipKey(vlan) {
+    return vlan.key || 'vlan:' + vlan.vid;
+  }
+  NL.chipKey = chipKey;
+
   function syncChipStyles() {
     document.querySelectorAll('#netlens-vlan-chips .nl-chip').forEach(function (chip) {
-      var vid = chip.getAttribute('data-vid');
-      var on = vid === null ? NL.state.selectedVlan === null
-                            : NL.state.selectedVlan === 'vlan:' + vid;
+      var key = chip.getAttribute('data-key');
+      var on = key === null ? NL.state.selectedVlan === null
+                            : NL.state.selectedVlan === key;
       chip.classList.toggle('nl-chip-on', on);
       chip.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
@@ -200,6 +213,14 @@
     renderChips(data);
     renderFindList(data);
 
+    // The VPN tunnels switch only shows when the drawing has tunnels.
+    var tunnels = document.getElementById('netlens-tunnels');
+    if (tunnels) {
+      tunnels.closest('.form-check').hidden = !(data.lines || []).some(function (l) {
+        return l.kind === 'tunnel';
+      });
+    }
+
     var findingsBtn = document.getElementById('netlens-findings');
     if (findingsBtn) {
       var count = (data.findings || []).length;
@@ -232,7 +253,7 @@
             var vlan = (data.vlans || []).find(function (v) { return v.id === target; });
             if (vlan) {
               NL.popover.close();
-              NL.state.selectedVlan = 'vlan:' + vlan.vid;
+              NL.state.selectedVlan = chipKey(vlan);
               syncUrl();
               render();
               return;
@@ -283,6 +304,14 @@
         if (ips.checked && nodes.length && !nodes.some(function (n) { return n.ip || n.primary_ip; })) {
           toast(NL.CONFIG.strings.no_ips, 'info');
         }
+      });
+    }
+    var tunnelsSwitch = document.getElementById('netlens-tunnels');
+    if (tunnelsSwitch) {
+      tunnelsSwitch.checked = NL.state.showTunnels;
+      tunnelsSwitch.addEventListener('change', function () {
+        NL.state.showTunnels = tunnelsSwitch.checked;
+        render();
       });
     }
     var savePos = document.getElementById('netlens-save-positions');
@@ -450,7 +479,7 @@
       // A VLAN selection that does not exist in this drawing would dim
       // everything with no chip to clear it.
       if (NL.state.selectedVlan && !(data.vlans || []).some(function (v) {
-        return 'vlan:' + v.vid === NL.state.selectedVlan;
+        return chipKey(v) === NL.state.selectedVlan;
       })) {
         NL.state.selectedVlan = null;
         syncUrl();
@@ -660,10 +689,17 @@
     window.addEventListener('resize', NL.debounce(sizeCanvas, 100));
     // The toolbar grows when the VLAN chips and buttons arrive (and wraps
     // on narrow screens): the canvas below must shrink with it, or the page
-    // gets a scrollbar.
+    // gets a scrollbar. Same for the legend below it (entries such as
+    // "VPN tunnel" appear with the drawing and can wrap it to two lines).
     var toolbar = document.getElementById('netlens-toolbar');
-    if (toolbar && window.ResizeObserver) {
-      new ResizeObserver(function () { sizeCanvas(); }).observe(toolbar);
+    var legendEl = document.querySelector('.nl-legend');
+    if (window.ResizeObserver) {
+      var ro = new ResizeObserver(function () { sizeCanvas(); });
+      [toolbar, legendEl].forEach(function (el) {
+        if (el) {
+          ro.observe(el);
+        }
+      });
     }
     // A link that already carries a scope opens straight on the drawing.
     NL.NL_TABS.show(hasScope(params) ? 'drawing' : 'filters');

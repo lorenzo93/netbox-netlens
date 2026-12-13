@@ -178,6 +178,18 @@ class BrowserTestCase(SimpleTestCase):
         self.page.wait_for_timeout(150)
         return chips[index]
 
+    def assert_text_inside_boxes(self):
+        # Labels and IP lines (incl. the "+N" of milan-nas-01) stay inside
+        # their box at the zoom the drawing is shown at.
+        outside = self.page.evaluate("""() =>
+          [...document.querySelectorAll('#netlens-canvas g.node')].flatMap(g => {
+            const r = g.querySelector('rect').getBBox();
+            return [...g.querySelectorAll('text.nl-node-label, text.nl-node-sublabel, text.nl-node-detail')]
+              .map(t => ({text: t.textContent, gap: r.x + r.width - (t.getBBox().x + t.getBBox().width)}))
+              .filter(x => x.gap < 6);
+          })""")
+        self.assertEqual(outside, [], 'text touching or past the box border')
+
 
 class PositionsSurviveRedrawTest(BrowserTestCase):
     """Reported bug: changing the VLAN put moved items back where they were."""
@@ -353,18 +365,6 @@ class DrawingTest(BrowserTestCase):
         self.assert_no_box_overlaps()
         self.assert_text_inside_boxes()
 
-    def assert_text_inside_boxes(self):
-        # Labels and IP lines (incl. the "+N" of milan-nas-01) stay inside
-        # their box at the zoom the drawing is shown at.
-        outside = self.page.evaluate("""() =>
-          [...document.querySelectorAll('#netlens-canvas g.node')].flatMap(g => {
-            const r = g.querySelector('rect').getBBox();
-            return [...g.querySelectorAll('text.nl-node-label, text.nl-node-sublabel')]
-              .map(t => ({text: t.textContent, gap: r.x + r.width - (t.getBBox().x + t.getBBox().width)}))
-              .filter(x => x.gap < 6);
-          })""")
-        self.assertEqual(outside, [], 'text touching or past the box border')
-
     def test_text_inside_boxes_at_every_size(self):
         self.require_site('milan-campus')
         for w, h in ((1920, 1080), (1280, 720), (390, 844)):
@@ -459,6 +459,53 @@ class VlanChipTest(BrowserTestCase):
         self.assertGreaterEqual(dimmed, 1)
 
 
+class DuplicateVlanChipTest(BrowserTestCase):
+    """Two sites with their own VLAN 10 "users": two chips, each naming its
+    site, and a click lights up that site's VLAN only."""
+
+    def test_chip_per_site_selects_only_that_site(self):
+        self.require_site('milan-campus')
+        self.open('site=rome-dc&site=milan-campus')
+        chips = self.page.locator('#netlens-vlan-chips .nl-chip', has_text='users')
+        self.assertEqual(chips.count(), 2)
+        self.assertEqual(sorted(chips.locator('.nl-chip-site').all_inner_texts()), ['Milan Campus', 'Rome DC'])
+        chips.filter(has_text='Rome DC').click()
+        self.page.wait_for_timeout(300)
+        state = self.page.evaluate("""() => {
+          const d = NetLens.currentData, site = {};
+          d.nodes.forEach(n => site[n.id] = n.label.startsWith('milan-') ? 'milan' : 'rome');
+          const lit = [...document.querySelectorAll('path.nl-line')]
+            .filter(p => p.getAttribute('opacity') === '1' && p.getAttribute('stroke').startsWith('#'))
+            .map(p => d.lines.find(l => l.id === p.dataset.id)).filter(Boolean);
+          return {sites: [...new Set(lit.map(l => site[l.source]))],
+                  on: [...document.querySelectorAll('#netlens-vlan-chips .nl-chip-on')].map(c => c.textContent)};
+        }""")
+        self.assertEqual(state['sites'], ['rome'])
+        self.assertEqual(state['on'], ['10usersRome DC'])
+        self.assertIn('vlan=vlan%3A10%40rome-dc', self.page.url)
+        # The URL selects the same chip again after a reload.
+        self.page.reload()
+        self.page.wait_for_function(READY, timeout=20000)
+        self.page.wait_for_timeout(300)
+        self.assertEqual(self.page.evaluate(
+            "[...document.querySelectorAll('#netlens-vlan-chips .nl-chip-on')].map(c => c.textContent)"),
+            ['10usersRome DC'])
+
+
+class DuplicateDeviceNameTest(BrowserTestCase):
+    """rome-dc and milan-campus each have an ap-1 (sample data): with both
+    sites drawn, each box shows its site under the name."""
+
+    def test_same_name_boxes_show_their_site(self):
+        self.require_site('milan-campus')
+        self.open('site=rome-dc&site=milan-campus')
+        details = self.page.evaluate("""() => [...document.querySelectorAll('g.node')]
+          .filter(g => g.querySelector('.nl-node-label').textContent === 'ap-1')
+          .map(g => (g.querySelector('.nl-node-detail') || {}).textContent).sort()""")
+        self.assertEqual(details, ['Milan Campus', 'Rome DC'])
+        self.assert_text_inside_boxes()
+
+
 class TaggedUntaggedTest(BrowserTestCase):
     def test_trunks_are_hollow_untagged_links_solid(self):
         self.open()
@@ -472,15 +519,73 @@ class TaggedUntaggedTest(BrowserTestCase):
             return l ? lab[l.source] + '-' + lab[l.target] : id;
           };
           return {hollow: [...document.querySelectorAll('path.nl-line-core')].map(p => name(p.dataset.id)).sort(),
-                  legend: getComputedStyle(document.querySelector('.nl-legend .nl-legend-vlan')).display};
+                  legend: getComputedStyle(document.querySelector('.nl-legend .nl-legend-vlan')).visibility};
         }""")
         self.assertEqual(state['hollow'], ['core-1-acc-1', 'core-1-acc-2'])
-        self.assertNotEqual(state['legend'], 'none', 'tagged/untagged legend not shown')
+        self.assertEqual(state['legend'], 'visible', 'tagged/untagged legend not shown')
         self.page.locator('#netlens-vlan-chips .nl-chip').first.click()   # All VLANs
         self.page.wait_for_timeout(300)
         self.assertEqual(self.page.evaluate("document.querySelectorAll('path.nl-line-core').length"), 0)
         self.assertEqual(self.page.evaluate(
-            "getComputedStyle(document.querySelector('.nl-legend .nl-legend-vlan')).display"), 'none')
+            "getComputedStyle(document.querySelector('.nl-legend .nl-legend-vlan')).visibility"), 'hidden')
+
+
+class TunnelTest(BrowserTestCase):
+    """VPN tunnels: solid links in a halo with a pill (name, protocol below), the far end of
+    a site-to-site VPN as an external box, a card, and an on/off switch."""
+
+    def state(self):
+        return self.page.evaluate("""() => ({
+          lines: [...document.querySelectorAll('path.nl-line-tunnel')].map(p => p.dataset.id).sort(),
+          solid: [...document.querySelectorAll('path.nl-line-tunnel')].every(p => !p.getAttribute('stroke-dasharray')),
+          glows: [...document.querySelectorAll('path.nl-tunnel-glow')].map(p => p.dataset.id).sort(),
+          ext: [...document.querySelectorAll('g.node.nl-external')].map(g => g.textContent),
+          pills: [...document.querySelectorAll('g.nl-pill-tunnel')].map(g =>
+            g.querySelector('.nl-pill-text').textContent + ' / ' + g.querySelector('.nl-pill-sub').textContent).sort(),
+          twoLines: [...document.querySelectorAll('g.nl-pill-tunnel')]
+            .filter(g => g.style.display !== 'none').every(g =>
+            g.querySelector('.nl-pill-sub').getBBox().y > g.querySelector('.nl-pill-text').getBBox().y + 8),
+          legend: getComputedStyle(document.querySelector('.nl-legend .nl-legend-tunnel')).visibility,
+          switchShown: !document.getElementById('netlens-tunnels').closest('.form-check').hidden,
+        })""")
+
+    def test_tunnels_drawn_with_external_far_end(self):
+        self.open()
+        st = self.state()
+        self.assertEqual(len(st['lines']), 2, st)
+        self.assertTrue(st['solid'], 'tunnels must not be dashed: dashes mean "planned"')
+        self.assertEqual(st['glows'], st['lines'], 'every tunnel needs its halo')
+        self.assertEqual(st['pills'], ['rome-mgmt-gre / GRE', 'rome-milan / IPsec'])
+        self.assertTrue(st['twoLines'], 'protocol is not on its own line under the name')
+        self.assertEqual(len(st['ext']), 1)
+        self.assertIn('milan-fw-1', st['ext'][0])
+        self.assertTrue(st['switchShown'])
+        self.assertEqual(st['legend'], 'visible')
+        # The external box sits above the firewall it connects to.
+        pos = self.positions()
+        ext_id = self.page.evaluate("document.querySelector('g.node.nl-external').dataset.id")
+        self.assertLess(pos[ext_id][1], pos[self.node_id('fw-1')][1])
+
+    def test_tunnel_card(self):
+        self.open()
+        self.page.locator('g.nl-pill-tunnel', has_text='rome-milan').click()
+        pop = self.page.locator('#netlens-pop')
+        pop.wait_for(state='visible')
+        self.assertIn('rome-milan', pop.inner_text())
+        self.assertIn('198.51.100.1/24', pop.inner_text())
+        self.assertIn('site-to-site', pop.inner_text())
+
+    def test_switch_hides_tunnels_and_keeps_positions(self):
+        self.open()
+        before = self.positions()
+        self.page.click('label[for=netlens-tunnels]')
+        self.page.wait_for_timeout(300)
+        st = self.state()
+        self.assertEqual((st['lines'], st['ext'], st['pills'], st['legend']), ([], [], [], 'hidden'))
+        self.page.click('label[for=netlens-tunnels]')
+        self.page.wait_for_timeout(300)
+        self.assertEqual(len(self.state()['lines']), 2)
+        self.assertEqual(self.positions(), before)
 
 
 class PopoverTest(BrowserTestCase):
