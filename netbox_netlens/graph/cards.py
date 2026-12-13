@@ -230,7 +230,7 @@ def group_card(group, nodes_by_id):
         rows.append([node['label'] if node else member])
     return {
         'title': group['label'],
-        'subtitle': _('Group of end devices'),
+        'subtitle': _('Virtual machines on this host') if group.get('vms') else _('Group of end devices'),
         'url': None,
         'fields': [],
         'sections': [{'title': _('Members'), 'columns': None, 'widths': [100], 'rows': rows}],
