@@ -588,6 +588,51 @@ class TunnelTest(BrowserTestCase):
         self.assertEqual(self.positions(), before)
 
 
+CROSSINGS_JS = """() => {
+  const lines = [...document.querySelectorAll('#netlens-canvas path.nl-line')].map(p => {
+    const n = p.getTotalLength(), k = Math.max(2, Math.ceil(n / 25)), pts = [];
+    for (let i = 0; i <= k; i++) { const q = p.getPointAtLength(n * i / k); pts.push([q.x, q.y]); }
+    return pts;
+  });
+  const turn = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const hit = (a, b, c, d) => turn(a, b, c) * turn(a, b, d) < 0 && turn(c, d, a) * turn(c, d, b) < 0;
+  let n = 0;
+  for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) {
+    const A = lines[i], B = lines[j];
+    if (A.some((p, x) => x && B.some((q, y) => y && hit(A[x - 1], p, B[y - 1], q)))) n++;
+  }
+  return n;
+}"""
+
+
+class RowOrderTest(BrowserTestCase):
+    """Reported on a real network with many WireGuard peers: the boxes of a row were
+    ordered without the tunnels, so most tunnels crossed the whole drawing (129
+    crossings there). The order now counts every line as drawn, tunnels included."""
+
+    def test_milan_with_branches_has_few_crossings(self):
+        self.require_site('milan-campus')
+        self.open('site=milan-campus&site=naples-branch&site=turin-branch')
+        if not any(n['label'] == 'milan-laptop-01' for n in self.nodes()):
+            _unavailable('milan-remote-access not loaded (manage.py netlens_load_sample --campus)')
+        crossings = self.page.evaluate(CROSSINGS_JS)
+        # 49 before the fix, 19 after.
+        self.assertLessEqual(crossings, 25)
+
+    def test_tunnel_peers_without_cable_sit_under_their_hub(self):
+        self.require_site('milan-campus')
+        self.open('site=milan-campus')
+        if not any(n['label'] == 'milan-laptop-01' for n in self.nodes()):
+            _unavailable('milan-remote-access not loaded (manage.py netlens_load_sample --campus)')
+        pos = self.positions()
+        hub = pos[self.node_id('milan-edge-rtr')]
+        laptops = {self.node_id('milan-laptop-0%d' % n) for n in (1, 2, 3)}
+        row_y = pos[next(iter(laptops))][1]
+        row = [nid for nid, p in pos.items() if abs(p[1] - row_y) < 2]
+        nearest = sorted(row, key=lambda nid: abs(pos[nid][0] - hub[0]))[:3]
+        self.assertEqual(set(nearest), laptops)
+
+
 class PopoverTest(BrowserTestCase):
     def test_node_click_opens_floating_card(self):
         self.open()

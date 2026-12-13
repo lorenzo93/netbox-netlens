@@ -379,6 +379,28 @@ def add_sample_tunnels():
             terminate(wg, wg0, role='spoke', ip=outside_ip(router.name, f'192.0.2.{n}/24'))
 
 
+def add_sample_remote_access():
+    """milan-remote-access: WireGuard remote access, hub milan-edge-rtr, and
+    three laptops in milan-campus whose only link is that tunnel (no cable),
+    like the VPN clients of a home or office router. Idempotent."""
+    from vpn.models import Tunnel, TunnelTermination
+
+    hub = Device.objects.filter(name='milan-edge-rtr').first()
+    if hub is None or Tunnel.objects.filter(name='milan-remote-access').exists():
+        return
+    template = Device.objects.filter(site=hub.site, role__slug='access-point').first() or hub
+    role, _ = DeviceRole.objects.get_or_create(slug='laptop', defaults={'name': 'Laptop'})
+    wg = Tunnel.objects.create(name='milan-remote-access', status='active', encapsulation='wireguard',
+                               description='Remote workers')
+    hub_iface, _ = Interface.objects.get_or_create(device=hub, name='wg1', defaults={'type': 'virtual'})
+    TunnelTermination.objects.create(tunnel=wg, role='hub', termination=hub_iface)
+    for n in range(1, 4):
+        laptop = Device.objects.create(name=f'milan-laptop-0{n}', device_type=template.device_type, role=role,
+                                       status=DeviceStatusChoices.STATUS_ACTIVE, site=hub.site)
+        wg0 = Interface.objects.create(device=laptop, name='wg0', type='virtual')
+        TunnelTermination.objects.create(tunnel=wg, role='spoke', termination=wg0)
+
+
 def add_campus_duplicate_name():
     """A second `ap-1`, in milan-campus (rome-dc has one too), cabled to
     milan-bldg3-acc-06 Gi1/0/9: with both sites drawn, each box shows its

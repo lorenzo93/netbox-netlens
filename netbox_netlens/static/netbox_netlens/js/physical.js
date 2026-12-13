@@ -237,10 +237,13 @@
   // Tiers become rows: the layered algorithm must put the two ends of every
   // edge in different layers, so a same-tier link (core-a <-> core-b, a
   // firewall next to the cores, two distribution switches cross-linked) would
-  // stack that tier into a tall chain. ELK therefore only sees cross-tier
-  // edges; same-tier links are drawn afterwards (as arcs when needed). Nodes
-  // linked within a tier are listed next to each other so ELK's model-order
-  // tie-break keeps them adjacent.
+  // stack that tier into a tall chain. ELK therefore sees a same-tier link
+  // (cable or tunnel) only as two edges from a helper point in a layer of
+  // its own above the row; the link itself is drawn afterwards (as an arc
+  // when needed). Tunnels between rows are ordinary edges, so a device
+  // reached only through a tunnel sits by its peer. ELK's order is then
+  // improved on the lines as drawn (reorderRows) and ELK runs again with
+  // that order fixed, to place the boxes.
   function elkLayout(graph, dims) {
     var part = {};
     graph.nodes.forEach(function (n) { part[n.id] = partitionOf(n); });
@@ -255,20 +258,23 @@
     }
     graph.nodes.forEach(function (n) { parent[n.id] = n.id; });
     var crossEdges = [];
+    var helpers = [];
     graph.lines.forEach(function (l) {
-      // A tunnel rides over the network: it must not reshape the layout,
-      // except to put a far-end box above the device it connects to.
-      if (l.kind === 'tunnel') {
-        if (part[l.source] === 0 || part[l.target] === 0) {
-          crossEdges.push(l);
-        }
+      if (part[l.source] !== part[l.target]) {
+        crossEdges.push(l);
         return;
       }
-      if (part[l.source] === part[l.target]) {
+      if (l.kind !== 'tunnel') {
         parent[find(l.source)] = find(l.target);
-      } else {
-        crossEdges.push(l);
       }
+      // ELK orders a row only by the links to other rows. A link within a
+      // row goes through a helper point in a layer of its own just above
+      // the row, so the crossing minimization pulls its two ends together.
+      var h = 'nl-helper:' + l.id;
+      helpers.push(h);
+      crossEdges.push({id: h + ':a', source: h, target: l.source, helper: true});
+      crossEdges.push({id: h + ':b', source: h, target: l.target, helper: true});
+      part[h] = part[l.source] - 0.5;
     });
     var ordered = graph.nodes.slice().sort(function (a, b) {
       var ka = [part[a.id], find(a.id), a.id], kb = [part[b.id], find(b.id), b.id];
@@ -278,9 +284,8 @@
       }
       return 0;
     });
-    var layout = {
-      id: 'root',
-      layoutOptions: {
+    function elkGraph(nodes, withHelpers, forceOrder) {
+      var options = {
         'elk.algorithm': 'layered',
         'elk.direction': 'DOWN',
         'elk.partitioning.activate': 'true',
@@ -292,24 +297,198 @@
         'elk.layered.nodePlacement.bk.fixedAlignment': 'BALANCED',
         'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
         'elk.edgeRouting': 'POLYLINE'
-      },
-      children: ordered.map(function (n) {
+      };
+      if (forceOrder) {
+        options['elk.layered.crossingMinimization.forceNodeModelOrder'] = 'true';
+      }
+      // Partitions doubled (+2) so the helper layers get whole numbers too.
+      var children = nodes.map(function (n) {
         return {
           id: n.id, width: dims[n.id].w, height: dims[n.id].h,
-          layoutOptions: {'elk.partitioning.partition': String(part[n.id])}
+          layoutOptions: {'elk.partitioning.partition': String(part[n.id] * 2 + 2)}
         };
-      }),
-      edges: crossEdges.map(function (l) {
-        return {id: l.id, sources: [l.source], targets: [l.target]};
-      })
-    };
-    return new ELK().layout(layout).then(function (result) {
-      var pos = {};
+      });
+      if (withHelpers) {
+        children = children.concat(helpers.map(function (h) {
+          return {id: h, width: 1, height: 1,
+                  layoutOptions: {'elk.partitioning.partition': String(part[h] * 2 + 2)}};
+        }));
+      }
+      return {
+        id: 'root',
+        layoutOptions: options,
+        children: children,
+        edges: crossEdges.filter(function (l) { return withHelpers || !l.helper; }).map(function (l) {
+          return {id: l.id, sources: [l.source], targets: [l.target]};
+        })
+      };
+    }
+    // Rows top to bottom, each a list of node ids left to right.
+    function rowsOf(result) {
+      var rows = {};
       (result.children || []).forEach(function (c) {
-        pos[c.id] = [c.x + c.width / 2, c.y + c.height / 2];
+        if (dims[c.id]) {
+          (rows[part[c.id]] = rows[part[c.id]] || []).push(c);
+        }
+      });
+      return Object.keys(rows).map(Number).sort(function (a, b) { return a - b; }).map(function (k) {
+        var row = rows[k].sort(function (a, b) { return a.x - b.x; });
+        var ids = row.map(function (c) { return c.id; });
+        ids.slots = row.map(function (c) { return c.x + c.width / 2; });
+        return ids;
+      });
+    }
+    var byId = {};
+    graph.nodes.forEach(function (n) { byId[n.id] = n; });
+    var elk = new ELK();
+    // ELK's own ordering, then fewer crossings of the lines as they are
+    // drawn (tunnels and same-row arcs included), then ELK again with that
+    // order fixed to place the boxes.
+    return elk.layout(elkGraph(ordered, true, false)).then(function (first) {
+      var rows = reorderRows(graph.lines, rowsOf(first), ORDER_BUDGET_MS);
+      var nodes = [].concat.apply([], rows).map(function (id) { return byId[id]; });
+      return elk.layout(elkGraph(nodes, false, true));
+    }).then(function (result) {
+      // Rows from top to bottom, 110 apart.
+      var pos = {}, y = 0;
+      rowsOf(result).forEach(function (ids) {
+        var h = Math.max.apply(null, ids.map(function (id) { return dims[id].h; }));
+        ids.forEach(function (id, i) { pos[id] = [ids.slots[i], y + h / 2]; });
+        y += h + 110;
       });
       return pos;
     });
+  }
+
+  // --- row ordering ----------------------------------------------------------
+  // Fewer crossings by moving each box to its best place in its row
+  // ("sifting"), counted on a model of the drawing: rows evenly spread over
+  // the same width, straight lines between rows, an arc over the boxes for a
+  // link within a row. Only moves that remove crossings are kept, and the
+  // search stops after `budget` ms so a large drawing still opens quickly.
+  var ORDER_BUDGET_MS = 250;
+
+  function reorderRows(allLines, rows, budget) {
+    var rowOf = {}, idx = {};
+    function reindex(k) {
+      rows[k].forEach(function (id, i) { rowOf[id] = k; idx[id] = i; });
+    }
+    rows.forEach(function (r, k) { reindex(k); });
+    var lines = allLines.filter(function (l) {
+      return l.source !== l.target && rowOf[l.source] !== undefined && rowOf[l.target] !== undefined;
+    });
+    // Each row keeps the x positions ELK gave it; a move changes which box
+    // takes which of them.
+    var slots = rows.map(function (r) { return r.slots; });
+    function at(id) {
+      return [slots[rowOf[id]][idx[id]], rowOf[id] * 160];
+    }
+    function poly(l) {
+      var a = at(l.source), b = at(l.target);
+      if (rowOf[l.source] !== rowOf[l.target] || Math.abs(idx[l.source] - idx[l.target]) < 2) {
+        return box([a, b]);
+      }
+      var lift = Math.min(160, 26 + Math.abs(b[0] - a[0]) * 0.18);
+      var c = [(a[0] + b[0]) / 2, a[1] - 2 * lift], pts = [];
+      for (var i = 0; i <= 6; i++) {
+        var t = i / 6, u = 1 - t;
+        pts.push([u * u * a[0] + 2 * u * t * c[0] + t * t * b[0], u * u * a[1] + 2 * u * t * c[1] + t * t * b[1]]);
+      }
+      return box(pts);
+    }
+    function turn(p, q, r) {
+      return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+    }
+    function box(pts) {
+      var b = [Infinity, Infinity, -Infinity, -Infinity];
+      pts.forEach(function (q) {
+        b[0] = Math.min(b[0], q[0]); b[1] = Math.min(b[1], q[1]);
+        b[2] = Math.max(b[2], q[0]); b[3] = Math.max(b[3], q[1]);
+      });
+      pts.box = b;
+      return pts;
+    }
+    function cross(p, q) {
+      if (p.box[0] > q.box[2] || q.box[0] > p.box[2] || p.box[1] > q.box[3] || q.box[1] > p.box[3]) {
+        return false;
+      }
+      for (var i = 0; i < p.length - 1; i++) {
+        for (var j = 0; j < q.length - 1; j++) {
+          if (turn(p[i], p[i + 1], q[j]) * turn(p[i], p[i + 1], q[j + 1]) < 0 &&
+              turn(q[j], q[j + 1], p[i]) * turn(q[j], q[j + 1], p[i + 1]) < 0) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    var polys = lines.map(poly);
+    var byRow = rows.map(function () { return []; });
+    lines.forEach(function (l, i) {
+      byRow[rowOf[l.source]].push(i);
+      if (rowOf[l.target] !== rowOf[l.source]) {
+        byRow[rowOf[l.target]].push(i);
+      }
+    });
+    // Crossings that involve a line ending in row k: the only ones a change
+    // of order in row k can change.
+    function cost(k) {
+      var mine = byRow[k], isMine = {}, n = 0;
+      mine.forEach(function (i) { isMine[i] = true; polys[i] = poly(lines[i]); });
+      mine.forEach(function (i) {
+        var a = lines[i];
+        for (var j = 0; j < lines.length; j++) {
+          if (j === i || (isMine[j] && j < i)) {
+            continue;
+          }
+          var b = lines[j];
+          if (a.source === b.source || a.source === b.target || a.target === b.source || a.target === b.target) {
+            continue;
+          }
+          if (cross(polys[i], polys[j])) {
+            n++;
+          }
+        }
+      });
+      return n;
+    }
+    var deadline = Date.now() + budget, improved = true;
+    while (improved && Date.now() < deadline) {
+      improved = false;
+      for (var k = 0; k < rows.length; k++) {
+        if (rows[k].length < 2 || !byRow[k].length) {
+          continue;
+        }
+        var best = cost(k);
+        rows[k].slice().forEach(function (id) {
+          if (Date.now() >= deadline) {
+            return;
+          }
+          var from = idx[id], bestAt = from;
+          rows[k].splice(from, 1);
+          for (var p = 0; p <= rows[k].length; p++) {
+            if (p === from) {
+              continue;
+            }
+            rows[k].splice(p, 0, id);
+            reindex(k);
+            var c = cost(k);
+            if (c < best) {
+              best = c;
+              bestAt = p;
+            }
+            rows[k].splice(p, 1);
+          }
+          rows[k].splice(bestAt, 0, id);
+          reindex(k);
+          if (bestAt !== from) {
+            improved = true;
+          }
+        });
+        cost(k);
+      }
+    }
+    return rows;
   }
 
   // Place nodes that have no position yet (revealed group members, a group
