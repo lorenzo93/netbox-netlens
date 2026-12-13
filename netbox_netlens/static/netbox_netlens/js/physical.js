@@ -118,10 +118,13 @@
   };
 
   // Rows top to bottom: tunnel endpoints outside the drawing (the far end
-  // of a VPN), then the tiers.
+  // of a VPN), then the tiers, then the virtual machines under their hosts.
   function partitionOf(node) {
     if (node.kind === 'external') {
       return 0;
+    }
+    if (node.kind === 'vm' || node.vms) {
+      return 6;
     }
     if (node.kind === 'patchpanel') {
       return 4;
@@ -129,29 +132,64 @@
     return node.tier === 3 ? 5 : node.tier + 1;
   }
 
+  // A VM is drawn when the VM switch is on, or when it ends a VPN tunnel
+  // (it was a tunnel endpoint before VMs could be drawn at all).
+  function tunnelEnds(data) {
+    var ends = {};
+    (data.lines || []).forEach(function (l) {
+      if (l.kind === 'tunnel') {
+        ends[l.source] = true;
+        ends[l.target] = true;
+      }
+    });
+    return ends;
+  }
+
   // --- visible graph (collapsed groups become one node + one link) ----------
   // forLayout: keep the tunnels even when they are switched off, so turning
-  // them on later finds their endpoints already placed.
+  // them on later finds their endpoints already placed. VMs are laid out
+  // only when shown: the VM switch lays the drawing out again.
   function visibleGraph(data, state, forLayout) {
+    var showVms = !!state.showVms;
+    var vmKept = tunnelEnds(data);
     var collapsed = {};
     (data.groups || []).forEach(function (g) {
+      if (g.vms && !showVms) {
+        return;
+      }
       if (!state.expandedGroups.has(g.id)) {
         collapsed[g.id] = g;
       }
     });
-    var nodes = (data.nodes || []).filter(function (n) {
-      return !(n.group && collapsed[n.group]);
-    });
     var byId = {};
     (data.nodes || []).forEach(function (n) { byId[n.id] = n; });
-    var lines = (data.lines || []).slice();
+    // Where a host is drawn: itself, or the collapsed group it sits in (its
+    // VMs then hang under the group box).
+    function shown(id) {
+      var n = byId[id];
+      return n && n.group && collapsed[n.group] ? n.group : id;
+    }
+    var nodes = (data.nodes || []).filter(function (n) {
+      if (n.kind === 'vm' && !showVms && !vmKept[n.id]) {
+        return false;
+      }
+      return !(n.group && collapsed[n.group]);
+    });
+    var lines = (data.lines || []).filter(function (l) {
+      return showVms || l.kind !== 'vm';
+    }).map(function (l) {
+      if (l.kind === 'vm' && shown(l.source) !== l.source) {
+        return Object.assign({}, l, {source: shown(l.source)});
+      }
+      return l;
+    });
     Object.keys(collapsed).forEach(function (gid) {
       var g = collapsed[gid];
       var members = {};
       g.members.forEach(function (m) { members[m] = true; });
       var vlans = {}, untagged = {}, planned = true, width = 1;
       (data.lines || []).forEach(function (l) {
-        if (members[l.source] || members[l.target]) {
+        if (l.kind !== 'vm' && (members[l.source] || members[l.target])) {
           (l.vlans || []).forEach(function (v) { vlans[v] = true; });
           (l.untagged_vlans || []).forEach(function (v) { untagged[v] = true; });
           planned = planned && !!l.planned;
@@ -162,15 +200,17 @@
       g.members.forEach(function (m) {
         ((byId[m] || {}).vlans || []).forEach(function (v) { nodeVlans[v] = true; });
       });
+      var parent = g.vms ? shown(g.parent) : g.parent;
       nodes.push({
-        id: g.id, kind: 'group', label: g.label, icon: 'group', tier: 3,
+        id: g.id, kind: 'group', label: g.label, icon: g.vms ? 'vm' : 'group', tier: 3,
         planned: false, unconnected: false, vlans: Object.keys(nodeVlans),
-        card: g.id, members: g.members
+        card: g.id, members: g.members, vms: !!g.vms, host: g.vms ? parent : undefined
       });
       lines.push({
-        id: 'groupline:' + g.id, kind: 'group', source: g.parent, target: g.id,
-        source_label: null, target_label: null, width: width, planned: planned,
-        vlans: Object.keys(vlans), untagged_vlans: Object.keys(untagged), warnings: [], card: null
+        id: 'groupline:' + g.id, kind: g.vms ? 'vm' : 'group', source: parent, target: g.id,
+        source_label: null, target_label: null, width: g.vms ? 1 : width, planned: g.vms ? false : planned,
+        vlans: g.vms ? [] : Object.keys(vlans), untagged_vlans: g.vms ? [] : Object.keys(untagged),
+        warnings: [], card: null
       });
     });
     if (!forLayout && state.showTunnels === false) {
@@ -749,6 +789,16 @@
     draw(data, state);
   }
 
+  // Lay the drawing out again, keeping dragged/saved positions (the VM
+  // switch adds or removes a whole row).
+  function relayout() {
+    var data = R.data;
+    R.data = null;
+    if (data && R.container) {
+      render(R.container, data, NL.state);
+    }
+  }
+
   // Re-run the automatic layout, forgetting dragged/saved positions.
   function resetLayout() {
     R.manual = {};
@@ -812,6 +862,7 @@
     if (legend) {
       legend.classList.toggle('nl-has-tunnels', (data.lines || []).some(function (l) { return l.kind === 'tunnel'; }));
       legend.classList.toggle('nl-tunnels-on', state.showTunnels !== false);
+      legend.classList.toggle('nl-vms-on', graph.lines.some(function (l) { return l.kind === 'vm'; }));
       legend.classList.toggle('nl-vlan-on', selectedVid !== null && !!vlanColor);
       legend.style.setProperty('--nl-legend-vlan', vlanColor || '');
     }
@@ -905,6 +956,9 @@
         if (l.kind === 'wireless') {
           return '2 4';
         }
+        if (l.kind === 'vm') {
+          return '3 3';  // "runs on", not a cable
+        }
         return null;
       });
 
@@ -945,6 +999,7 @@
         return 'node nl-node nl-kind-' + (n.tier in TIER ? n.tier : 3) +
                (n.kind === 'group' ? ' nl-group' : '') +
                (n.kind === 'external' ? ' nl-external' : '') +
+               (n.kind === 'vm' || n.vms ? ' nl-vm' : '') +
                (R.selected && R.selected === n.card ? ' nl-selected' : '');
       })
       .attr('data-id', function (n) { return n.id; })
@@ -1440,6 +1495,7 @@
   NL.physical = {
     render: render,
     resetLayout: resetLayout,
+    relayout: relayout,
     fit: fit,
     zoomBy: zoomBy,
     focus: focus,
