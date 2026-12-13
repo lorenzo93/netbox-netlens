@@ -82,7 +82,8 @@
       return '';
     }
     // With a VLAN chip selected: the device's address in that VLAN.
-    var ip = (state.selectedVlan && node.ip_by_vlan && node.ip_by_vlan[state.selectedVlan]) ||
+    var sel = state.selectedVlan && String(state.selectedVlan).match(/^vlan:(\d+)/);
+    var ip = (sel && node.ip_by_vlan && node.ip_by_vlan['vlan:' + sel[1]]) ||
       node.ip || node.primary_ip || '';
     // More addresses than the one shown: say how many (the card lists all).
     if (ip && node.ip_count > 1) {
@@ -96,15 +97,20 @@
   function sizeNode(node, state) {
     var t = tierOf(node);
     var label = fitText(node.label, t.font, t.weight, MAX_TEXT);
-    // An endpoint outside the drawing shows where it lives (its site).
-    var ip = ipOf(node, state) || (node.kind === 'external' ? node.detail || '' : '');
-    var textW = Math.max(textWidth(label, t.font, t.weight), ip ? textWidth(ip, 11, 400, 'nl-node-sublabel') : 0);
+    var ip = ipOf(node, state);
+    // Second line: the site, for a tunnel endpoint outside the drawing and for
+    // a device whose name another site also uses. The IP goes below it.
+    var detail = node.detail ? fitText(node.detail, 11, 400, MAX_TEXT) : '';
+    var rows = (detail ? 1 : 0) + (ip ? 1 : 0);
+    var textW = Math.max(textWidth(label, t.font, t.weight),
+                         ip ? textWidth(ip, 11, 400, 'nl-node-sublabel') : 0,
+                         detail ? textWidth(detail, 11, 400, 'nl-node-detail') : 0);
     var extra = node.kind === 'group' ? 18 : 0;
     return {
       w: Math.ceil(Math.max(t.minW, PAD_X + t.icon + ICON_GAP + textW + PAD_X + extra)),
-      h: ip ? Math.max(t.h, 50) : t.h,
+      h: rows === 2 ? Math.max(t.h, 62) : (rows ? Math.max(t.h, 50) : t.h),
       icon: t.icon, font: t.font, weight: t.weight,
-      label: label, ip: ip
+      label: label, ip: ip, detail: detail, rows: rows
     };
   }
   NL.dimsOf = function (node) {
@@ -595,20 +601,18 @@
 
     // VLAN-chip highlight/dim (prototype rPhys). Chips use 'vlan:<vid>',
     // lines and nodes carry 'vlan:<pk>'; map pk -> vid to compare.
-    var selectedVid = null;
-    var m = String(state.selectedVlan || '').match(/^vlan:(\d+)$/);
-    if (m) {
-      selectedVid = parseInt(m[1], 10);
-    }
-    var pkToVid = {}, vlanColor = null;
+    // The selected chip is one VLAN (its 'vlan:<pk>' id): two sites' VLAN 10
+    // are different VLANs and light up separately.
+    var selectedVid = null, selectedId = null, vlanColor = null;
     (data.vlans || []).forEach(function (v) {
-      pkToVid[v.id] = v.vid;
-      if (v.vid === selectedVid) {
+      if (state.selectedVlan && NL.chipKey(v) === state.selectedVlan) {
+        selectedVid = v.vid;
+        selectedId = v.id;
         vlanColor = v.color;
       }
     });
     function hasVid(list) {
-      return (list || []).some(function (v) { return pkToVid[v] === selectedVid; });
+      return (list || []).indexOf(selectedId) !== -1;
     }
     function carries(l) {
       return selectedVid === null || hasVid(l.vlans);
@@ -636,7 +640,7 @@
     // hollow "pipe" where it rides tagged inside a trunk.
     function hollow(l) {
       return selectedVid !== null && carries(l) &&
-        !(l.untagged_vlans || []).some(function (v) { return pkToVid[v] === selectedVid; });
+        (l.untagged_vlans || []).indexOf(selectedId) === -1;
     }
     function lineWidth(l) {
       var w = l.width || 1;
@@ -789,16 +793,23 @@
     nodeSel.append('text')
       .attr('class', 'nl-node-label')
       .attr('x', function (n) { return PAD_X + dims[n.id].icon + ICON_GAP; })
-      .attr('y', function (n) { return dims[n.id].ip ? dims[n.id].h / 2 - 8 : dims[n.id].h / 2; })
+      .attr('y', function (n) { var d = dims[n.id]; return d.h / 2 - [0, 8, 14][d.rows]; })
       .attr('dominant-baseline', 'central')
       .style('font-size', function (n) { return dims[n.id].font + 'px'; })
       .style('font-weight', function (n) { return dims[n.id].weight; })
       .text(function (n) { return dims[n.id].label; });
+    nodeSel.filter(function (n) { return dims[n.id].detail; })
+      .append('text')
+      .attr('class', 'nl-node-detail')
+      .attr('x', function (n) { return PAD_X + dims[n.id].icon + ICON_GAP; })
+      .attr('y', function (n) { return dims[n.id].h / 2 + (dims[n.id].rows === 2 ? 2 : 9); })
+      .attr('dominant-baseline', 'central')
+      .text(function (n) { return dims[n.id].detail; });
     nodeSel.filter(function (n) { return dims[n.id].ip; })
       .append('text')
       .attr('class', 'nl-node-sublabel')
       .attr('x', function (n) { return PAD_X + dims[n.id].icon + ICON_GAP; })
-      .attr('y', function (n) { return dims[n.id].h / 2 + 9; })
+      .attr('y', function (n) { return dims[n.id].h / 2 + (dims[n.id].rows === 2 ? 16 : 9); })
       .attr('dominant-baseline', 'central')
       .text(function (n) { return dims[n.id].ip; });
     nodeSel.filter(function (n) { return n.kind === 'group'; })
