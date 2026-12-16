@@ -2,7 +2,8 @@
 from django.core.management.base import BaseCommand
 
 from netbox_netlens.sample import (
-    add_campus_addresses, add_campus_dual_nic_host, add_campus_duplicate_name, add_sample_remote_access,
+    add_campus_addresses, add_campus_dual_nic_host, add_campus_duplicate_name, add_campus_vms,
+    add_sample_remote_access,
     add_sample_tunnels,
     build_campus_network,
     build_sample_network,
@@ -23,6 +24,7 @@ class Command(BaseCommand):
             add_campus_addresses()
             add_campus_dual_nic_host()
             add_campus_duplicate_name()
+            add_campus_vms()
         add_sample_tunnels()
         if options['campus']:
             add_sample_remote_access()

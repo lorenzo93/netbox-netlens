@@ -50,6 +50,8 @@ def load(user, query_dict, view='physical', options=None):
         vm_iface_qs = VMInterface.objects.filter(virtual_machine__in=[v.pk for v in vms])
         data.vm_interfaces = list(vm_iface_qs.select_related('virtual_machine')
                                   .prefetch_related('tagged_vlans'))
+    elif options.get('show_vms'):
+        _load_hosted_vms(data, user)
 
     # --- cables terminating on in-scope interfaces ---------------------------
     iface_ct = ContentType.objects.get_for_model(Interface)
@@ -137,6 +139,35 @@ def load(user, query_dict, view='physical', options=None):
     data.prefixes = sorted(prefix_by_id.values(), key=lambda p: p.pk)
 
     return data
+
+def _load_hosted_vms(data, user):
+    """VMs that run on a drawn device (physical view).
+
+    A VM's host is its `device`; a VM with only a cluster runs on the first
+    (by name) drawn device of that cluster. Each VM gets `nl_host`, the host
+    device pk. Its interfaces are loaded too, for the VLAN highlight.
+    """
+    hosts = {d.pk for d in data.devices}
+    cluster_host = {}
+    for dev in sorted(data.devices, key=lambda d: (d.name or '', d.pk)):
+        if dev.cluster_id and dev.cluster_id not in cluster_host:
+            cluster_host[dev.cluster_id] = dev.pk
+    if not hosts:
+        return
+    vms = (VirtualMachine.objects.restrict(user, 'view')
+           .filter(Q(device_id__in=hosts) | Q(device__isnull=True, cluster_id__in=list(cluster_host)))
+           .select_related('cluster', 'role', 'primary_ip4', 'primary_ip6')
+           .order_by('name', 'pk'))
+    data.vms = []
+    for vm in vms:
+        vm.nl_host = vm.device_id if vm.device_id in hosts else cluster_host.get(vm.cluster_id)
+        if vm.nl_host is not None:
+            data.vms.append(vm)
+    data.vm_interfaces = list(
+        VMInterface.objects.filter(virtual_machine__in=[v.pk for v in data.vms])
+        .select_related('virtual_machine', 'untagged_vlan').prefetch_related('tagged_vlans')
+    )
+
 
 def _resolve_endpoints(data, path_by_id, iface_ct):
     from dcim.utils import decompile_path_node

@@ -164,7 +164,7 @@ def build_physical(data):
     _collapse_lags(data, lines, line_meta)
 
     # --- VMs ------------------------------------------------------------------------
-    _add_vms(data, nodes, lines)
+    _add_vms(data, nodes, lines, node_vlan_pks)
 
     # --- VPN tunnels (and their endpoints outside the drawing) ------------------------
     from netbox_netlens.graph.tunnels import add_tunnels
@@ -175,8 +175,11 @@ def build_physical(data):
     # "Unconnected" means no cable at all (same rule as the unconnected_device
     # finding), not "no line drawn": a search for one device must still draw
     # it even though its peers are out of scope.
+    # A VM's "runs on" line is no cable: a VM is drawn when its host is.
     connected = set()
     for line in lines:
+        if line['kind'] == 'vm':
+            continue
         connected.add(line['source'])
         connected.add(line['target'])
     for iface in data.interfaces:
@@ -184,6 +187,9 @@ def build_physical(data):
             connected.add(f'device:{iface.device_id}')
     for node in nodes:
         node['unconnected'] = node['id'] not in connected
+    for node in nodes:
+        if node['kind'] == 'vm' and node['unconnected']:
+            node['unconnected'] = node['host'] not in connected
     if not options.get('show_unconnected'):
         nodes = [n for n in nodes if not n['unconnected']]
     node_ids = {n['id'] for n in nodes}
@@ -191,7 +197,8 @@ def build_physical(data):
 
     # --- grouping ----------------------------------------------------------------------------
     # A tunnel is not where an end device hangs off: group by cables only.
-    groups = group_end_devices(nodes, [l for l in lines if l['kind'] != 'tunnel'])
+    groups = group_end_devices(nodes, [l for l in lines if l['kind'] not in ('tunnel', 'vm')])
+    groups += _group_vms(nodes, lines)
 
     # --- frames -------------------------------------------------------------------------------
     frames = []
@@ -383,25 +390,79 @@ def _iface_by_name(data, node_id, name):
     return None
 
 
-def _add_vms(data, nodes, lines):
+def _add_vms(data, nodes, lines, node_vlan_pks):
+    """A node per VM that runs on a drawn device, and a "runs on" line
+    (kind `vm`) from its host. The drawing's VM switch shows or hides them."""
     if not data.options.get('show_vms'):
         return
+    drawn = {n['id'] for n in nodes}
     for vm in data.vms:
+        host = f'device:{getattr(vm, "nl_host", None) or vm.device_id}'
+        if host not in drawn:
+            continue
+        primary = vm.primary_ip4 or vm.primary_ip6
         nodes.append({
             'id': f'vm:{vm.pk}',
             'kind': 'vm',
             'label': vm.name,
             'icon': 'vm',
+            'role_name': vm.role.name if vm.role_id else '',
             'tier': 3,
             'color': TIER_COLORS[3],
-            'planned': False,
-            'unconnected': True,
+            'planned': vm.status == 'planned',
+            'unconnected': False,
             'frame': None,
             'group': None,
-            'vlans': [],
+            'host': host,
+            'vlans': sorted(f'vlan:{pk}' for pk in node_vlan_pks.get(f'vm:{vm.pk}', ())),
             'ip_by_vlan': {},
+            'ip': str(primary.address) if primary else '',
+            'primary_ip': str(primary.address) if primary else '',
             'card': f'vm:{vm.pk}',
         })
+        lines.append({
+            'id': f'vmhost:{vm.pk}',
+            'kind': 'vm',
+            'source': host,
+            'target': f'vm:{vm.pk}',
+            'source_label': None,
+            'target_label': None,
+            'speed_kbps': None,
+            'width': 1,
+            'planned': vm.status == 'planned',
+            'vlans': [],
+            'untagged_vlans': [],
+            'warnings': [],
+            'card': f'vm:{vm.pk}',
+        })
+
+
+def _group_vms(nodes, lines, threshold=None):
+    """Collapse the VMs of a host with more than `group_threshold` of them
+    into one group node ("12 VMs"), like end devices under a switch."""
+    from django.utils.translation import gettext as _
+    from netbox_netlens.settings import get_setting
+    if threshold is None:
+        threshold = get_setting('group_threshold')
+    by_host = defaultdict(list)
+    for node in nodes:
+        if node['kind'] == 'vm' and node.get('host'):
+            by_host[node['host']].append(node)
+    groups = []
+    for host, members in sorted(by_host.items()):
+        if len(members) <= threshold:
+            continue
+        group_id = f'group:vms:{host}'
+        groups.append({
+            'id': group_id,
+            'parent': host,
+            'label': _('%(n)d VMs') % {'n': len(members)},
+            'members': sorted(m['id'] for m in members),
+            'vms': True,
+        })
+        for m in members:
+            m['group'] = group_id
+    return groups
 
 
 def _frames(data, nodes):
